@@ -58,7 +58,7 @@ with col_input:
     with col_a:
         st.markdown("**Apoio A (Esquerda)**")
         pos_a_raw = st.number_input(
-            "Posição X_A (m)",
+            "Posição xA (m)",
             min_value=0.0,
             value=0.0,
             step=1.0,
@@ -73,7 +73,7 @@ with col_input:
     with col_b:
         st.markdown("**Apoio B (Direita)**")
         pos_b_raw = st.number_input(
-            "Posição X_B (m)",
+            "Posição xB (m)",
             min_value=0.0,
             value=float(vao),
             step=1.0,
@@ -239,11 +239,11 @@ ray = limpar_zero(-soma_mb_cargas / dist_ab if dist_ab != 0 else 0.0)
 rb = limpar_zero(-soma_fy - ray)
 
 if pino_em_a:
-    ha = limpar_zero(-soma_fx)
-    hb = 0.0
+    fx_a = limpar_zero(-soma_fx)
+    fx_b = 0.0
 else:
-    ha = 0.0
-    hb = limpar_zero(-soma_fx)
+    fx_a = 0.0
+    fx_b = limpar_zero(-soma_fx)
 
 # 3.5. DISCRETIZAÇÃO DE MACAULAY (1.000 pontos)
 X = np.linspace(0, float(vao), 1000)
@@ -251,11 +251,11 @@ N, V, M = np.zeros_like(X), np.zeros_like(X), np.zeros_like(X)
 
 V += np.where(X >= pos_a, ray, 0)
 M += np.where(X >= pos_a, ray * (X - pos_a), 0)
-N += np.where(X >= pos_a, -ha, 0)
+N += np.where(X >= pos_a, -fx_a, 0)
 
 V += np.where(X >= pos_b, rb, 0)
 M += np.where(X >= pos_b, rb * (X - pos_b), 0)
-N += np.where(X >= pos_b, -hb, 0)
+N += np.where(X >= pos_b, -fx_b, 0)
 
 for c in cargas:
     if c["tipo"] == "Pontual":
@@ -562,90 +562,104 @@ def plotar_dcl(ax_dcl, mostrar_reacoes=False):
             ax_dcl.text(x_tail, y_lbl, lbl, ha="center", va=va_align, color=c_ink, fontsize=8.8)
 
         elif c["tipo"] == "Momento":
-            # Semicírculo completo (meia volta) posicionado logo ACIMA da viga
-            r_arc = 0.36 * s
-            y_arc_center = y_top + 0.64 * s
+            # Arco semicircular de 210° posicionado acima da viga (abertura voltada para a barra)
+            r_arc = 0.42 * s
+            y_arc_center = y_top + 0.60 * s
             lbl = f"{mag_txt} kNm"
 
-            # Ponto na face superior da viga + linha de chamada curta até a base do arco
+            # Ponto exato na face superior da viga + linha de chamada até o centro do giro
             ax_dcl.scatter([pos], [y_top], color="#000000", s=11, zorder=8)
-            ax_dcl.plot([pos, pos], [y_top, y_arc_center - r_arc], color="#555555", linestyle=":", linewidth=0.85, zorder=5)
+            ax_dcl.plot([pos, pos], [y_top, y_arc_center], color="#555555", linestyle=":", linewidth=0.85, zorder=5)
 
             if forca < 0:
-                # Anti-horário (CCW): meia volta de baixo (-95°) para cima (+95°)
-                thetas = np.radians(np.linspace(-95, 95, 45))
+                # Anti-horário (CCW): varre da direita (-15°) por cima (90°) até a esquerda (195°)
+                theta_ini, theta_fim = -15.0, 195.0
+                thetas = np.radians(np.linspace(theta_ini, theta_fim - 6.0, 50))
+                rad_end = np.radians(theta_fim)
+                tx, ty = -np.sin(rad_end), np.cos(rad_end)
             else:
-                # Horário (CW): meia volta de cima (+95°) para baixo (-95°)
-                thetas = np.radians(np.linspace(95, -95, 45))
+                # Horário (CW): varre da esquerda (195°) por cima (90°) até a direita (-15°)
+                theta_ini, theta_fim = 195.0, -15.0
+                thetas = np.radians(np.linspace(theta_ini, theta_fim + 6.0, 50))
+                rad_end = np.radians(theta_fim)
+                tx, ty = np.sin(rad_end), -np.cos(rad_end)
 
             x_arc = pos + r_arc * np.cos(thetas)
             y_arc = y_arc_center + r_arc * np.sin(thetas)
+            ax_dcl.plot(x_arc, y_arc, color="#000000", linewidth=1.35, solid_capstyle="round", zorder=7)
 
-            ax_dcl.plot(x_arc[:-2], y_arc[:-2], color="#000000", linewidth=1.35, zorder=7)
-            draw_tech_arrow(
-                ax_dcl,
-                (x_arc[-4], y_arc[-4]),
-                (x_arc[-1], y_arc[-1]),
-                color="#000000",
-                lw=1.35,
-                scale=10.5,
+            # Ponta de seta alinhada exatamente com a tangente final (sem distorção em qualquer escala)
+            x_tip = pos + r_arc * np.cos(rad_end)
+            y_tip = y_arc_center + r_arc * np.sin(rad_end)
+            ax_dcl.annotate(
+                "",
+                xy=(x_tip, y_tip),
+                xytext=(-9.5 * tx, -9.5 * ty),
+                textcoords="offset points",
+                arrowprops=dict(
+                    arrowstyle="-|>,head_length=5.4,head_width=3.0",
+                    color="#000000",
+                    lw=1.35,
+                    shrinkA=0,
+                    shrinkB=0
+                ),
                 zorder=8
             )
 
             y_topo_arco = y_arc_center + r_arc
-            y_lbl, tier = top_placer.place(pos + 0.14 * s, lbl, min_clearance_y=y_topo_arco + 0.14 * s)
+            y_lbl, tier = top_placer.place(pos, lbl, min_clearance_y=y_topo_arco + 0.14 * s)
             if y_lbl > y_topo_arco + 0.22 * s:
-                ax_dcl.plot([pos + 0.14 * s, pos + 0.14 * s], [y_topo_arco + 0.04 * s, y_lbl - 0.04 * s], color="#666666", linestyle=":", linewidth=0.75, zorder=4)
-            ax_dcl.text(pos + 0.14 * s, y_lbl, lbl, ha="center", va="bottom", color="#000000", fontsize=8.8)
+                ax_dcl.plot([pos, pos], [y_topo_arco + 0.04 * s, y_lbl - 0.04 * s], color="#666666", linestyle=":", linewidth=0.75, zorder=4)
+            ax_dcl.text(pos, y_lbl, lbl, ha="center", va="bottom", color="#000000", fontsize=8.8)
             max_y_top = max(max_y_top, y_lbl + 0.35 * s)
 
-    # --- REAÇÕES DE APOIO ---
+    # --- REAÇÕES DE APOIO (Ra, Rb, FxA / FxB) ---
     y_reac_ini = min(base_a, base_b) - 1.15 * s
     y_reac_txt = y_reac_ini - 0.14 * s
     min_y_bot = min(min_y_bot, y_reac_txt - 0.42 * s)
 
     if not mostrar_reacoes:
         draw_tech_arrow(ax_dcl, (pos_a, y_reac_ini), (pos_a, base_a - 0.05 * s), color="#000000", lw=1.15, scale=10.5, ls="--")
-        ax_dcl.text(pos_a, y_reac_txt, "R_A = ?", ha="center", va="top", color="#000000", fontsize=8.8)
+        ax_dcl.text(pos_a, y_reac_txt, r"$R_a$ = ?", ha="center", va="top", color="#000000", fontsize=9.0)
 
         draw_tech_arrow(ax_dcl, (pos_b, y_reac_ini), (pos_b, base_b - 0.05 * s), color="#000000", lw=1.15, scale=10.5, ls="--")
-        ax_dcl.text(pos_b, y_reac_txt, "R_B = ?", ha="center", va="top", color="#000000", fontsize=8.8)
+        ax_dcl.text(pos_b, y_reac_txt, r"$R_b$ = ?", ha="center", va="top", color="#000000", fontsize=9.0)
 
         y_h = y_bot - 0.38 * s
         if pino_em_a:
             draw_tech_arrow(ax_dcl, (pos_a - 1.75 * s, y_h), (pos_a - 0.48 * s, y_h), color="#000000", lw=1.15, scale=10.5, ls="--")
-            ax_dcl.text(pos_a - 1.88 * s, y_h, "H_A = ?", ha="right", va="center", color="#000000", fontsize=8.8)
+            ax_dcl.text(pos_a - 1.88 * s, y_h, r"$F_{xA}$ = ?", ha="right", va="center", color="#000000", fontsize=9.0)
         else:
             draw_tech_arrow(ax_dcl, (pos_b + 1.75 * s, y_h), (pos_b + 0.48 * s, y_h), color="#000000", lw=1.15, scale=10.5, ls="--")
-            ax_dcl.text(pos_b + 1.88 * s, y_h, "H_B = ?", ha="left", va="center", color="#000000", fontsize=8.8)
+            ax_dcl.text(pos_b + 1.88 * s, y_h, r"$F_{xB}$ = ?", ha="left", va="center", color="#000000", fontsize=9.0)
     else:
         if abs(ray) > 1e-3:
             if ray > 0:
                 draw_tech_arrow(ax_dcl, (pos_a, y_reac_ini), (pos_a, base_a - 0.05 * s), color="#000000", lw=1.45, scale=11.5)
             else:
                 draw_tech_arrow(ax_dcl, (pos_a, base_a - 0.05 * s), (pos_a, y_reac_ini), color="#000000", lw=1.45, scale=11.5)
-        ax_dcl.text(pos_a, y_reac_txt, f"R_A = {abs(ray):.2f} kN", ha="center", va="top", color="#000000", fontweight="bold", fontsize=8.8)
+        ax_dcl.text(pos_a, y_reac_txt, rf"$R_a$ = {abs(ray):.2f} kN", ha="center", va="top", color="#000000", fontweight="bold", fontsize=9.0)
 
         if abs(rb) > 1e-3:
             if rb > 0:
                 draw_tech_arrow(ax_dcl, (pos_b, y_reac_ini), (pos_b, base_b - 0.05 * s), color="#000000", lw=1.45, scale=11.5)
             else:
                 draw_tech_arrow(ax_dcl, (pos_b, base_b - 0.05 * s), (pos_b, y_reac_ini), color="#000000", lw=1.45, scale=11.5)
-        ax_dcl.text(pos_b, y_reac_txt, f"R_B = {abs(rb):.2f} kN", ha="center", va="top", color="#000000", fontweight="bold", fontsize=8.8)
+        ax_dcl.text(pos_b, y_reac_txt, rf"$R_b$ = {abs(rb):.2f} kN", ha="center", va="top", color="#000000", fontweight="bold", fontsize=9.0)
 
         y_h = y_bot - 0.38 * s
         if pino_em_a:
-            if abs(ha) > 1e-3:
-                p_t = (pos_a - 1.75 * s, y_h) if ha > 0 else (pos_a - 0.48 * s, y_h)
-                p_h = (pos_a - 0.48 * s, y_h) if ha > 0 else (pos_a - 1.75 * s, y_h)
+            if abs(fx_a) > 1e-3:
+                p_t = (pos_a - 1.75 * s, y_h) if fx_a > 0 else (pos_a - 0.48 * s, y_h)
+                p_h = (pos_a - 0.48 * s, y_h) if fx_a > 0 else (pos_a - 1.75 * s, y_h)
                 draw_tech_arrow(ax_dcl, p_t, p_h, color="#000000", lw=1.45, scale=11.5)
-            ax_dcl.text(pos_a - 1.88 * s, y_h, f"H_A = {abs(ha):.2f} kN", ha="right", va="center", color="#000000", fontweight="bold", fontsize=8.8)
+            ax_dcl.text(pos_a - 1.88 * s, y_h, rf"$F_{{xA}}$ = {abs(fx_a):.2f} kN", ha="right", va="center", color="#000000", fontweight="bold", fontsize=9.0)
         else:
-            if abs(hb) > 1e-3:
-                p_t = (pos_b + 0.48 * s, y_h) if hb > 0 else (pos_b + 1.75 * s, y_h)
-                p_h = (pos_b + 1.75 * s, y_h) if hb > 0 else (pos_b + 0.48 * s, y_h)
+            if abs(fx_b) > 1e-3:
+                p_t = (pos_b + 0.48 * s, y_h) if fx_b > 0 else (pos_b + 1.75 * s, y_h)
+                p_h = (pos_b + 1.75 * s, y_h) if fx_b > 0 else (pos_b + 0.48 * s, y_h)
                 draw_tech_arrow(ax_dcl, p_t, p_h, color="#000000", lw=1.45, scale=11.5)
-            ax_dcl.text(pos_b + 1.88 * s, y_h, f"H_B = {abs(hb):.2f} kN", ha="left", va="center", color="#000000", fontweight="bold", fontsize=8.8)
+            ax_dcl.text(pos_b + 1.88 * s, y_h, rf"$F_{{xB}}$ = {abs(fx_b):.2f} kN", ha="left", va="center", color="#000000", fontweight="bold", fontsize=9.0)
 
     # --- RÉGUA DE COTAS TÉCNICA ---
     y_ruler = min_y_bot - 0.55 * s
@@ -672,11 +686,11 @@ def plotar_dcl(ax_dcl, mostrar_reacoes=False):
         if tier <= 1:
             ax_dcl.text(px, y_cand, rot, ha="center", va="bottom", color="#333333", fontsize=7.8)
 
-    ax_dcl.set_xlim(-0.19 * vao, 1.19 * vao)
+    ax_dcl.set_xlim(-0.20 * vao, 1.20 * vao)
     ax_dcl.set_ylim(y_ruler - 0.65 * s, max_y_top + 0.25 * s)
     ax_dcl.axis("off")
 
-    span_x = 1.38 * vao
+    span_x = 1.40 * vao
     span_y = (max_y_top + 0.25 * s) - (y_ruler - 0.65 * s)
     return span_y / span_x
 
@@ -721,7 +735,7 @@ with col_plot:
         plt.close(fig_prob)
 
         st.info(
-            "**Modo Estudo Ativo:** Resolva as reações de apoio ($R_A$, $R_B$ e $H$) e esboce os diagramas no caderno. "
+            "**Modo Estudo Ativo:** Resolva as reações de apoio ($R_a$, $R_b$ e $F_x$) e esboce os diagramas no caderno. "
             "Clique abaixo quando quiser conferir os resultados e o passo a passo."
         )
         st.button(
@@ -738,12 +752,12 @@ with col_plot:
         )
 
         m1, m2, m3 = st.columns(3)
-        m1.metric("Reação Vertical A (R_A)", f"{abs(ray):.2f} kN", "↑ Para cima" if ray >= 0 else "↓ Para baixo")
-        m2.metric("Reação Vertical B (R_B)", f"{abs(rb):.2f} kN", "↑ Para cima" if rb >= 0 else "↓ Para baixo")
+        m1.metric("Reação Vertical A (Ra)", f"{abs(ray):.2f} kN", "↑ Para cima" if ray >= 0 else "↓ Para baixo")
+        m2.metric("Reação Vertical B (Rb)", f"{abs(rb):.2f} kN", "↑ Para cima" if rb >= 0 else "↓ Para baixo")
         if pino_em_a:
-            m3.metric("Reação Horizontal A (H_A)", f"{abs(ha):.2f} kN", "→ Direita" if ha >= 0 else "← Esquerda")
+            m3.metric("Reação Horizontal A (FxA)", f"{abs(fx_a):.2f} kN", "→ Direita" if fx_a >= 0 else "← Esquerda")
         else:
-            m3.metric("Reação Horizontal B (H_B)", f"{abs(hb):.2f} kN", "→ Direita" if hb >= 0 else "← Esquerda")
+            m3.metric("Reação Horizontal B (FxB)", f"{abs(fx_b):.2f} kN", "→ Direita" if fx_b >= 0 else "← Esquerda")
 
         fig_tmp, ax_tmp = plt.subplots()
         ratio_dcl = plotar_dcl(ax_tmp, mostrar_reacoes=True)
@@ -812,20 +826,20 @@ with col_plot:
             st.markdown("---")
             st.markdown(
                 "**Passo 1 — Equilíbrio de Momentos em torno do Apoio B ($\\sum M_B = 0$):**  \n"
-                "Escolhendo B como polo, eliminamos $R_B$ e $H_B$ da equação e isolamos $R_A$."
+                "Escolhendo B como polo, eliminamos $R_b$ e $F_{xB}$ da equação e isolamos $R_a$."
             )
             st.latex(r"\sum M_B = 0")
-            st.latex(f"R_A \\cdot ({dist_ab:.2f}) {str_mb} = 0")
-            st.latex(f"R_A = \\frac{{{-soma_mb_cargas:.2f}}}{{{dist_ab:.2f}}} \\Rightarrow \\mathbf{{R_A = {ray:+.2f} \\, kN}}")
+            st.latex(f"R_a \\cdot ({dist_ab:.2f}) {str_mb} = 0")
+            st.latex(f"R_a = \\frac{{{-soma_mb_cargas:.2f}}}{{{dist_ab:.2f}}} \\Rightarrow \\mathbf{{R_a = {ray:+.2f} \\, kN}}")
 
             st.markdown("---")
             st.markdown(
                 "**Passo 2 — Equilíbrio de Forças Verticais ($\\sum F_y = 0$):**  \n"
-                "Somamos todas as cargas verticais e a reação $R_A$ já encontrada para obter $R_B$."
+                "Somamos todas as cargas verticais e a reação $R_a$ já encontrada para obter $R_b$."
             )
             st.latex(r"\sum F_y = 0")
-            st.latex(f"R_A + R_B {str_fy} = 0")
-            st.latex(f"({ray:+.2f}) + R_B + ({soma_fy:+.2f}) = 0 \\Rightarrow \\mathbf{{R_B = {rb:+.2f} \\, kN}}")
+            st.latex(f"R_a + R_b {str_fy} = 0")
+            st.latex(f"({ray:+.2f}) + R_b + ({soma_fy:+.2f}) = 0 \\Rightarrow \\mathbf{{R_b = {rb:+.2f} \\, kN}}")
 
             st.markdown("---")
             apoio_fixo_letra = "A" if pino_em_a else "B"
@@ -836,6 +850,6 @@ with col_plot:
             st.latex(r"\sum F_x = 0")
 
             if pino_em_a:
-                st.latex(f"H_A {str_fx} = 0 \\Rightarrow \\mathbf{{H_A = {ha:+.2f} \\, kN}}")
+                st.latex(f"F_{{xA}} {str_fx} = 0 \\Rightarrow \\mathbf{{F_{{xA}} = {fx_a:+.2f} \\, kN}}")
             else:
-                st.latex(f"H_B {str_fx} = 0 \\Rightarrow \\mathbf{{H_B = {hb:+.2f} \\, kN}}")
+                st.latex(f"F_{{xB}} {str_fx} = 0 \\Rightarrow \\mathbf{{F_{{xB}} = {fx_b:+.2f} \\, kN}}")
