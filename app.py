@@ -100,7 +100,6 @@ def gerar_viga_aleatoria(tipos_permitidos, qtd_cargas, permitir_balanco):
         tipo = random.choice(tipos_permitidos)
         sinal = random.choice([-1.0, 1.0])
 
-        # Evita sobrepor pontos de aplicação idênticos quando há espaço na barra
         candidatos_x = [x for x in range(1, vao_int) if x not in posicoes_usadas]
         if not candidatos_x:
             candidatos_x = list(range(0, vao_int + 1))
@@ -828,29 +827,73 @@ def plotar_dcl(ax_dcl, mostrar_reacoes=False):
                 draw_tech_arrow(ax_dcl, p_t, p_h, color="#000000", lw=1.45, scale=11.5)
             ax_dcl.text(pos_b + 1.88 * s, y_h, rf"$F_{{xB}}$ = {abs(fx_b):.2f} kN", ha="left", va="center", color="#000000", fontweight="bold", fontsize=9.0, bbox=lbl_bg, zorder=7)
 
-    # --- RÉGUA DE COTAS TÉCNICA E LINHAS PONTILHADAS DE PROJEÇÃO ---
-    coords_internas = sorted(px for px in pontos_cota if 0.0 < px < float(vao))
+    # --- RÉGUA DE COTAS: TRECHOS PARCIAIS (| d1 | d2 | (m)) + COORDENADAS (x = ... m) ---
+    coords_todas = sorted(pontos_cota)
+    coords_internas = [px for px in coords_todas if 0.0 < px < float(vao)]
     n_internas = len(coords_internas)
-    f_ruler = 7.3 if n_internas > 8 else 7.8
-    char_f_ruler = 0.0102 if n_internas > 8 else 0.0115
+    f_ruler = 7.3 if n_internas > 6 else 7.8
+    char_f_ruler = 0.0105 if n_internas > 6 else 0.0118
 
-    ruler_placer = LabelPlacer(vao, y_base=0.0, direction=1, tier_step=0.32 * s, char_factor=char_f_ruler, text_h=0.26 * s)
+    # 1) Linha superior de cotas: distâncias parciais entre pontos consecutivos + "(m)" no final
+    y_seg_ruler = min_y_bot - 0.52 * s
+    c_dim = "#222222"
+
+    ax_dcl.plot([0.0, float(vao)], [y_seg_ruler, y_seg_ruler], color=c_dim, linewidth=0.95, zorder=4)
+    for px in coords_todas:
+        ax_dcl.plot([px, px], [y_seg_ruler - 0.14 * s, y_seg_ruler + 0.14 * s], color="#000000", linewidth=1.0, zorder=5)
+
+    for i in range(len(coords_todas) - 1):
+        x_ini_seg = coords_todas[i]
+        x_fim_seg = coords_todas[i + 1]
+        dx_seg = x_fim_seg - x_ini_seg
+        if dx_seg <= 1e-6:
+            continue
+        x_mid_seg = (x_ini_seg + x_fim_seg) / 2.0
+        f_seg = 7.2 if dx_seg < 0.055 * vao else 8.6
+        ax_dcl.text(
+            x_mid_seg,
+            y_seg_ruler + 0.06 * s,
+            fmt_num(dx_seg),
+            ha="center",
+            va="bottom",
+            color="#000000",
+            fontweight="bold",
+            fontsize=f_seg,
+            bbox=lbl_bg,
+            zorder=6
+        )
+
+    # Indicador de unidade "(m)" no canto direito da cota encadeada
+    ax_dcl.text(
+        float(vao) + 0.28 * s,
+        y_seg_ruler,
+        "(m)",
+        ha="left",
+        va="center",
+        color="#000000",
+        fontweight="bold",
+        fontsize=9.2,
+        zorder=6
+    )
+
+    # 2) Linha inferior de cotas: coordenadas acumuladas (x = ... m) e largura total (L = ... m)
+    ruler_placer = LabelPlacer(vao, y_base=0.0, direction=1, tier_step=0.33 * s, char_factor=char_f_ruler, text_h=0.26 * s)
     ruler_layout = []
     max_tier_ruler = 0
     for px in coords_internas:
-        rot = f"x={fmt_num(px)}"
+        rot = f"x = {fmt_num(px)} m"
         offset_y, tier = ruler_placer.place(px, rot)
         max_tier_ruler = max(max_tier_ruler, tier)
         ruler_layout.append((px, rot, offset_y))
 
-    altura_camadas_ruler = (0.36 + max_tier_ruler * 0.32) * s if coords_internas else 0.25 * s
-    y_ruler = min_y_bot - 0.38 * s - altura_camadas_ruler
-    c_dim = "#222222"
+    altura_camadas_ruler = (0.36 + max_tier_ruler * 0.33) * s if coords_internas else 0.18 * s
+    y_total_ruler = y_seg_ruler - 0.26 * s - altura_camadas_ruler
 
-    for px in sorted(pontos_cota):
+    # Linhas pontilhadas verticais descendo da viga até a régua inferior
+    for px in coords_todas:
         ax_dcl.plot(
             [px, px],
-            [y_bot, y_ruler],
+            [y_bot, y_total_ruler],
             color="#6B7280",
             linestyle=":",
             linewidth=0.85,
@@ -859,23 +902,32 @@ def plotar_dcl(ax_dcl, mostrar_reacoes=False):
 
     ax_dcl.annotate(
         "",
-        xy=(0.0, y_ruler),
-        xytext=(float(vao), y_ruler),
+        xy=(0.0, y_total_ruler),
+        xytext=(float(vao), y_total_ruler),
         arrowprops=dict(arrowstyle="<|-|>", color=c_dim, lw=0.95, mutation_scale=9),
         zorder=4
     )
-    ax_dcl.text(vao / 2.0, y_ruler - 0.16 * s, f"L = {fmt_num(vao)} m", ha="center", va="top", color="#000000", fontweight="bold", fontsize=9.0)
+    ax_dcl.text(
+        vao / 2.0,
+        y_total_ruler - 0.16 * s,
+        f"L = {fmt_num(vao)} m",
+        ha="center",
+        va="top",
+        color="#000000",
+        fontweight="bold",
+        fontsize=9.0
+    )
 
-    ax_dcl.plot([0.0, 0.0], [y_ruler - 0.14 * s, y_ruler + 0.14 * s], color="#333333", linewidth=0.9, zorder=4)
-    ax_dcl.plot([float(vao), float(vao)], [y_ruler - 0.14 * s, y_ruler + 0.14 * s], color="#333333", linewidth=0.9, zorder=4)
+    ax_dcl.plot([0.0, 0.0], [y_total_ruler - 0.14 * s, y_total_ruler + 0.14 * s], color="#333333", linewidth=0.9, zorder=4)
+    ax_dcl.plot([float(vao), float(vao)], [y_total_ruler - 0.14 * s, y_total_ruler + 0.14 * s], color="#333333", linewidth=0.9, zorder=4)
 
     for px, rot, offset_y in ruler_layout:
-        ax_dcl.plot([px, px], [y_ruler - 0.08 * s, y_ruler + 0.09 * s], color=c_dim, linewidth=0.9, zorder=4)
-        y_txt_x = y_ruler + 0.12 * s + offset_y
+        ax_dcl.plot([px, px], [y_total_ruler - 0.08 * s, y_total_ruler + 0.09 * s], color=c_dim, linewidth=0.9, zorder=4)
+        y_txt_x = y_total_ruler + 0.11 * s + offset_y
         ax_dcl.text(px, y_txt_x, rot, ha="center", va="bottom", color="#333333", fontsize=f_ruler, bbox=lbl_bg, zorder=5)
 
-    x_pad = 0.25 * vao if mostrar_reacoes else 0.12 * vao
-    y_lim_inf = y_ruler - 0.55 * s
+    x_pad = 0.25 * vao if mostrar_reacoes else 0.14 * vao
+    y_lim_inf = y_total_ruler - 0.55 * s
     y_lim_sup = max_y_top + 0.20 * s
 
     ax_dcl.set_xlim(-x_pad, float(vao) + x_pad)
