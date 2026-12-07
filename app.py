@@ -146,7 +146,7 @@ with col_input:
         hide_index=True
     )
 
-# 2.5. PRÉ-PROCESSAMENTO DAS CARGAS (100% consistente entre DCL, Equilíbrio e Macaulay)
+# 2.5. PRÉ-PROCESSAMENTO DAS CARGAS
 cargas = []
 for _, row in df_cargas.iterrows():
     tipo = row.get("Tipo")
@@ -342,7 +342,7 @@ def plotar_dcl(ax_dcl, mostrar_reacoes=False):
     )
     ax_dcl.set_title(titulo, fontweight="bold", fontsize=11.5, pad=10, color="#000000", loc="left")
 
-    # --- VIGA TÉCNICA MONOCROMÁTICA (Traço preto fino com eixo neutro) ---
+    # --- VIGA TÉCNICA MONOCROMÁTICA ---
     h_viga = 0.28 * s
     y_top = h_viga / 2.0
     y_bot = -h_viga / 2.0
@@ -367,7 +367,7 @@ def plotar_dcl(ax_dcl, mostrar_reacoes=False):
         zorder=4
     )
 
-    # --- APOIOS (Simbologia clássica de aula em traço preto) ---
+    # --- APOIOS ---
     def draw_support(x, type_class, label, label_side="right"):
         w_tri = 0.40 * s
         if type_class == 2:
@@ -431,7 +431,7 @@ def plotar_dcl(ax_dcl, mostrar_reacoes=False):
     base_a = draw_support(pos_a, 2 if pino_em_a else 1, "A", label_side="right")
     base_b = draw_support(pos_b, 1 if pino_em_a else 2, "B", label_side="left")
 
-    # --- CARGAS APLICADAS COM GERENCIAMENTO ANTI-SOBREPOSIÇÃO (20 CARGAS) ---
+    # --- CARGAS APLICADAS COM GERENCIAMENTO ANTI-SOBREPOSIÇÃO ---
     pontos_cota = {0.0, float(vao), pos_a, pos_b}
     c_ink = "#000000"
 
@@ -562,45 +562,44 @@ def plotar_dcl(ax_dcl, mostrar_reacoes=False):
             ax_dcl.text(x_tail, y_lbl, lbl, ha="center", va=va_align, color=c_ink, fontsize=8.8)
 
         elif c["tipo"] == "Momento":
-            # Arco posicionado logo ACIMA da viga (sem cruzar a viga nem poluir o centro)
-            r_arc = 0.34 * s
-            y_arc_center = y_top + 0.62 * s
+            # Semicírculo completo (meia volta) posicionado logo ACIMA da viga
+            r_arc = 0.36 * s
+            y_arc_center = y_top + 0.64 * s
             lbl = f"{mag_txt} kNm"
 
-            # Ponto exato na face superior da viga + linha de chamada curta até o arco
+            # Ponto na face superior da viga + linha de chamada curta até a base do arco
             ax_dcl.scatter([pos], [y_top], color="#000000", s=11, zorder=8)
-            ax_dcl.plot([pos, pos], [y_top, y_arc_center - r_arc * 0.55], color="#555555", linestyle=":", linewidth=0.85, zorder=5)
+            ax_dcl.plot([pos, pos], [y_top, y_arc_center - r_arc], color="#555555", linestyle=":", linewidth=0.85, zorder=5)
 
             if forca < 0:
-                # Anti-horário (CCW): arco superior da direita para a esquerda
-                p_ini = (pos + r_arc, y_arc_center)
-                p_fim = (pos - r_arc, y_arc_center)
-                rad_c = 0.85
+                # Anti-horário (CCW): meia volta de baixo (-95°) para cima (+95°)
+                thetas = np.radians(np.linspace(-95, 95, 45))
             else:
-                # Horário (CW): arco superior da esquerda para a direita
-                p_ini = (pos - r_arc, y_arc_center)
-                p_fim = (pos + r_arc, y_arc_center)
-                rad_c = -0.85
+                # Horário (CW): meia volta de cima (+95°) para baixo (-95°)
+                thetas = np.radians(np.linspace(95, -95, 45))
 
-            arco = patches.FancyArrowPatch(
-                p_ini,
-                p_fim,
-                connectionstyle=f"arc3,rad={rad_c}",
-                arrowstyle="-|>,head_length=5.0,head_width=2.8",
+            x_arc = pos + r_arc * np.cos(thetas)
+            y_arc = y_arc_center + r_arc * np.sin(thetas)
+
+            ax_dcl.plot(x_arc[:-2], y_arc[:-2], color="#000000", linewidth=1.35, zorder=7)
+            draw_tech_arrow(
+                ax_dcl,
+                (x_arc[-4], y_arc[-4]),
+                (x_arc[-1], y_arc[-1]),
                 color="#000000",
-                linewidth=1.3,
-                zorder=7
+                lw=1.35,
+                scale=10.5,
+                zorder=8
             )
-            ax_dcl.add_patch(arco)
 
-            y_topo_arco = y_arc_center + r_arc * 0.65
-            y_lbl, tier = top_placer.place(pos, lbl, min_clearance_y=y_topo_arco + 0.14 * s)
+            y_topo_arco = y_arc_center + r_arc
+            y_lbl, tier = top_placer.place(pos + 0.14 * s, lbl, min_clearance_y=y_topo_arco + 0.14 * s)
             if y_lbl > y_topo_arco + 0.22 * s:
-                ax_dcl.plot([pos, pos], [y_topo_arco + 0.04 * s, y_lbl - 0.04 * s], color="#666666", linestyle=":", linewidth=0.75, zorder=4)
-            ax_dcl.text(pos, y_lbl, lbl, ha="center", va="bottom", color="#000000", fontsize=8.8)
+                ax_dcl.plot([pos + 0.14 * s, pos + 0.14 * s], [y_topo_arco + 0.04 * s, y_lbl - 0.04 * s], color="#666666", linestyle=":", linewidth=0.75, zorder=4)
+            ax_dcl.text(pos + 0.14 * s, y_lbl, lbl, ha="center", va="bottom", color="#000000", fontsize=8.8)
             max_y_top = max(max_y_top, y_lbl + 0.35 * s)
 
-    # --- REAÇÕES DE APOIO (Monocromático técnico; sem sinais +/- no DCL) ---
+    # --- REAÇÕES DE APOIO ---
     y_reac_ini = min(base_a, base_b) - 1.15 * s
     y_reac_txt = y_reac_ini - 0.14 * s
     min_y_bot = min(min_y_bot, y_reac_txt - 0.42 * s)
@@ -648,7 +647,7 @@ def plotar_dcl(ax_dcl, mostrar_reacoes=False):
                 draw_tech_arrow(ax_dcl, p_t, p_h, color="#000000", lw=1.45, scale=11.5)
             ax_dcl.text(pos_b + 1.88 * s, y_h, f"H_B = {abs(hb):.2f} kN", ha="left", va="center", color="#000000", fontweight="bold", fontsize=8.8)
 
-    # --- RÉGUA DE COTAS TÉCNICA (Sem sobreposição) ---
+    # --- RÉGUA DE COTAS TÉCNICA ---
     y_ruler = min_y_bot - 0.55 * s
     c_dim = "#222222"
 
