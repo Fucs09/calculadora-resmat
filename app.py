@@ -562,25 +562,25 @@ def plotar_dcl(ax_dcl, mostrar_reacoes=False):
             ax_dcl.text(x_tail, y_lbl, lbl, ha="center", va=va_align, color=c_ink, fontsize=8.8)
 
         elif c["tipo"] == "Momento":
-            # Arco semicircular de 210° posicionado acima da viga (abertura voltada para a barra)
+            # Arco semicircular de 210° posicionado logo acima da viga
             r_arc = 0.42 * s
             y_arc_center = y_top + 0.60 * s
             lbl = f"{mag_txt} kNm"
 
-            # Ponto exato na face superior da viga + linha de chamada até o centro do giro
+            # Ponto na face superior da viga + linha de chamada até o centro do giro
             ax_dcl.scatter([pos], [y_top], color="#000000", s=11, zorder=8)
             ax_dcl.plot([pos, pos], [y_top, y_arc_center], color="#555555", linestyle=":", linewidth=0.85, zorder=5)
 
             if forca < 0:
                 # Anti-horário (CCW): varre da direita (-15°) por cima (90°) até a esquerda (195°)
                 theta_ini, theta_fim = -15.0, 195.0
-                thetas = np.radians(np.linspace(theta_ini, theta_fim - 6.0, 50))
+                thetas = np.radians(np.linspace(theta_ini, theta_fim - 18.0, 50))
                 rad_end = np.radians(theta_fim)
                 tx, ty = -np.sin(rad_end), np.cos(rad_end)
             else:
                 # Horário (CW): varre da esquerda (195°) por cima (90°) até a direita (-15°)
                 theta_ini, theta_fim = 195.0, -15.0
-                thetas = np.radians(np.linspace(theta_ini, theta_fim + 6.0, 50))
+                thetas = np.radians(np.linspace(theta_ini, theta_fim + 18.0, 50))
                 rad_end = np.radians(theta_fim)
                 tx, ty = np.sin(rad_end), -np.cos(rad_end)
 
@@ -588,23 +588,26 @@ def plotar_dcl(ax_dcl, mostrar_reacoes=False):
             y_arc = y_arc_center + r_arc * np.sin(thetas)
             ax_dcl.plot(x_arc, y_arc, color="#000000", linewidth=1.35, solid_capstyle="round", zorder=7)
 
-            # Ponta de seta alinhada exatamente com a tangente final (sem distorção em qualquer escala)
+            # Ponta de seta triangular proporcional em coordenadas reais
             x_tip = pos + r_arc * np.cos(rad_end)
             y_tip = y_arc_center + r_arc * np.sin(rad_end)
-            ax_dcl.annotate(
-                "",
-                xy=(x_tip, y_tip),
-                xytext=(-9.5 * tx, -9.5 * ty),
-                textcoords="offset points",
-                arrowprops=dict(
-                    arrowstyle="-|>,head_length=5.4,head_width=3.0",
-                    color="#000000",
-                    lw=1.35,
-                    shrinkA=0,
-                    shrinkB=0
-                ),
+            l_head = 0.22 * s
+            w_head = 0.11 * s
+            nx, ny = -ty, tx
+            xb, yb = x_tip - l_head * tx, y_tip - l_head * ty
+
+            tri_seta = plt.Polygon(
+                [
+                    [x_tip, y_tip],
+                    [xb + w_head * nx, yb + w_head * ny],
+                    [xb - w_head * nx, yb - w_head * ny],
+                ],
+                facecolor="#000000",
+                edgecolor="#000000",
+                linewidth=0.6,
                 zorder=8
             )
+            ax_dcl.add_patch(tri_seta)
 
             y_topo_arco = y_arc_center + r_arc
             y_lbl, tier = top_placer.place(pos, lbl, min_clearance_y=y_topo_arco + 0.14 * s)
