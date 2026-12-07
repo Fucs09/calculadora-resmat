@@ -14,7 +14,7 @@ st.set_page_config(
 plt.rcParams.update({
     "font.family": "sans-serif",
     "font.sans-serif": ["DejaVu Sans", "Arial", "Helvetica"],
-    "axes.edgecolor": "#000000",
+    "axes.edgecolor": "#334155",
     "axes.linewidth": 0.9,
 })
 
@@ -31,9 +31,13 @@ def ocultar_resultados():
 def alternar_resultados():
     st.session_state.mostrar_resultados = not st.session_state.mostrar_resultados
 
+def limpar_zero(val):
+    return 0.0 if abs(val) < 1e-9 else val
+
 def fmt_num(val):
     """Formata números sem zeros desnecessários (ex: 6.00 -> 6, 3.45 -> 3.45)."""
-    if abs(val) < 1e-9:
+    val = limpar_zero(val)
+    if val == 0.0:
         return "0"
     return f"{val:.2f}".rstrip("0").rstrip(".")
 
@@ -53,10 +57,9 @@ with col_input:
     col_a, col_b = st.columns(2)
     with col_a:
         st.markdown("**Apoio A (Esquerda)**")
-        pos_a_in = st.number_input(
+        pos_a_raw = st.number_input(
             "Posição X_A (m)",
             min_value=0.0,
-            max_value=float(vao),
             value=0.0,
             step=1.0,
             on_change=ocultar_resultados
@@ -69,10 +72,9 @@ with col_input:
 
     with col_b:
         st.markdown("**Apoio B (Direita)**")
-        pos_b_in = st.number_input(
+        pos_b_raw = st.number_input(
             "Posição X_B (m)",
             min_value=0.0,
-            max_value=float(vao),
             value=float(vao),
             step=1.0,
             on_change=ocultar_resultados
@@ -80,13 +82,16 @@ with col_input:
         vinculo_b = "Rolete (1º Grau)" if vinculo_a == "Pino (2º Grau)" else "Pino (2º Grau)"
         st.info(f"Vínculo em B: **{vinculo_b}**")
 
-    if abs(pos_a_in - pos_b_in) < 1e-6:
+    pos_a_clamped = float(np.clip(pos_a_raw, 0.0, float(vao)))
+    pos_b_clamped = float(np.clip(pos_b_raw, 0.0, float(vao)))
+
+    if abs(pos_a_clamped - pos_b_clamped) < 1e-6:
         st.error("Os apoios A e B não podem ocupar a mesma posição X. Ajuste uma das posições.")
         st.stop()
 
-    pos_a = min(pos_a_in, pos_b_in)
-    pos_b = max(pos_a_in, pos_b_in)
-    if pos_a_in > pos_b_in:
+    pos_a = min(pos_a_clamped, pos_b_clamped)
+    pos_b = max(pos_a_clamped, pos_b_clamped)
+    if pos_a_clamped > pos_b_clamped:
         st.warning("As posições de A e B foram reordenadas para manter A à esquerda de B.")
 
     pino_em_a = (vinculo_a == "Pino (2º Grau)")
@@ -125,8 +130,7 @@ with col_input:
             ),
             "Posição X (m)": st.column_config.NumberColumn(
                 "Pos. X (m)",
-                min_value=0.0,
-                max_value=float(vao)
+                min_value=0.0
             ),
             "Parâmetro (m ou °)": st.column_config.NumberColumn(
                 "Comp. (m) / Âng. (°)",
@@ -142,7 +146,7 @@ with col_input:
         hide_index=True
     )
 
-# 2.5. PRÉ-PROCESSAMENTO DAS CARGAS
+# 2.5. PRÉ-PROCESSAMENTO DAS CARGAS (100% consistente entre DCL, Equilíbrio e Macaulay)
 cargas = []
 for _, row in df_cargas.iterrows():
     tipo = row.get("Tipo")
@@ -157,7 +161,7 @@ for _, row in df_cargas.iterrows():
     except (ValueError, TypeError):
         continue
 
-    if abs(forca_raw) < 1e-9 and tipo != "Momento":
+    if abs(forca_raw) < 1e-9:
         continue
 
     pos_val = row.get("Posição X (m)")
@@ -169,6 +173,11 @@ for _, row in df_cargas.iterrows():
     opcoes = row.get("Opções (Dir/Sentido)")
     if pd.isna(opcoes):
         opcoes = "N/A"
+
+    if tipo == "Distribuída":
+        param = max(0.0, min(float(vao) - pos, param))
+        if param <= 1e-9:
+            continue
 
     if tipo == "Momento":
         if opcoes == "Horário":
@@ -226,15 +235,15 @@ for c in cargas:
         str_mb += f" {'+' if c['forca'] > 0 else '-'} {abs(c['forca']):.2f}"
 
 dist_ab = pos_b - pos_a
-ray = -soma_mb_cargas / dist_ab if dist_ab != 0 else 0.0
-rb = -soma_fy - ray
+ray = limpar_zero(-soma_mb_cargas / dist_ab if dist_ab != 0 else 0.0)
+rb = limpar_zero(-soma_fy - ray)
 
 if pino_em_a:
-    ha = -soma_fx
+    ha = limpar_zero(-soma_fx)
     hb = 0.0
 else:
     ha = 0.0
-    hb = -soma_fx
+    hb = limpar_zero(-soma_fx)
 
 # 3.5. DISCRETIZAÇÃO DE MACAULAY (1.000 pontos)
 X = np.linspace(0, float(vao), 1000)
@@ -270,9 +279,9 @@ for c in cargas:
         M += np.where(X >= c["pos"], c["forca"], 0)
 
 
-# 4. MOTOR GRÁFICO TÉCNICO EM PRETO E BRANCO (ESTILO LIVRO DE ENGENHARIA)
+# 4. MOTOR GRÁFICO: DCL MONOCROMÁTICO TÉCNICO + DIAGRAMAS COLORIDOS
 class LabelPlacer:
-    """Distribui rótulos em camadas verticais para evitar qualquer colisão mesmo com 20 forças."""
+    """Distribui rótulos em camadas verticais para evitar colisões mesmo com 20 forças."""
     def __init__(self, vao, y_base, direction=1, tier_step=0.45):
         self.vao = vao
         self.y_base = y_base
@@ -333,7 +342,7 @@ def plotar_dcl(ax_dcl, mostrar_reacoes=False):
     )
     ax_dcl.set_title(titulo, fontweight="bold", fontsize=11.5, pad=10, color="#000000", loc="left")
 
-    # --- VIGA TÉCNICA (Barra esbelta preta e branca com eixo neutro) ---
+    # --- VIGA TÉCNICA MONOCROMÁTICA (Traço preto fino com eixo neutro) ---
     h_viga = 0.28 * s
     y_top = h_viga / 2.0
     y_bot = -h_viga / 2.0
@@ -344,12 +353,11 @@ def plotar_dcl(ax_dcl, mostrar_reacoes=False):
         h_viga,
         facecolor="#FFFFFF",
         edgecolor="#000000",
-        linewidth=1.6,
+        linewidth=1.55,
         zorder=3
     )
     ax_dcl.add_patch(viga_body)
 
-    # Eixo neutro fino traço-ponto
     ax_dcl.plot(
         [-0.012 * vao, vao + 0.012 * vao],
         [0, 0],
@@ -359,11 +367,10 @@ def plotar_dcl(ax_dcl, mostrar_reacoes=False):
         zorder=4
     )
 
-    # --- APOIOS (Simbologia clássica de aula em traço preto nítido) ---
+    # --- APOIOS (Simbologia clássica de aula em traço preto) ---
     def draw_support(x, type_class, label, label_side="right"):
         w_tri = 0.40 * s
         if type_class == 2:
-            # 2º Grau (Pino fixo articulado com hachuras)
             y_base_tri = y_bot - 0.72 * s
             tri = plt.Polygon(
                 [[x, y_bot], [x - w_tri, y_base_tri], [x + w_tri, y_base_tri]],
@@ -388,7 +395,6 @@ def plotar_dcl(ax_dcl, mostrar_reacoes=False):
                 )
             base_y = y_base_tri - 0.20 * s
         else:
-            # 1º Grau (Rolete com círculo tangente e duas linhas paralelas)
             r_circ = 0.10 * s
             y_base_tri = y_bot - 0.78 * s
             circle = plt.Circle(
@@ -432,11 +438,9 @@ def plotar_dcl(ax_dcl, mostrar_reacoes=False):
     top_placer = LabelPlacer(vao, y_base=y_top + 1.50 * s, direction=1, tier_step=0.44 * s)
     bot_placer = LabelPlacer(vao, y_base=y_bot - 1.50 * s, direction=-1, tier_step=0.44 * s)
 
-    # Controle de camadas para cargas distribuídas sobrepostas
     dist_top_layers = []
     dist_bot_layers = []
 
-    # Ordena cargas por X para alocação limpa dos rótulos
     cargas_ord = sorted(cargas, key=lambda item: (item["pos"], item["tipo"]))
 
     max_y_top = y_top + 1.8 * s
@@ -470,16 +474,13 @@ def plotar_dcl(ax_dcl, mostrar_reacoes=False):
             ax_dcl.text(pos, y_lbl, lbl, ha="center", va=va_align, color=c_ink, fontsize=8.8)
 
         elif c["tipo"] == "Distribuída":
-            x_fim = min(float(vao), pos + max(0.0, c["param"]))
-            comp_dist = x_fim - pos
-            if comp_dist <= 1e-6:
-                continue
+            x_fim = pos + c["param"]
+            comp_dist = c["param"]
             pontos_cota.add(x_fim)
             lbl = f"{mag_txt} kN/m"
             x_mid = pos + comp_dist / 2.0
 
             if forca < 0:
-                # Verifica camada livre caso haja outra carga distribuída no mesmo trecho
                 layer_idx = 0
                 while True:
                     if layer_idx >= len(dist_top_layers):
@@ -527,7 +528,6 @@ def plotar_dcl(ax_dcl, mostrar_reacoes=False):
             ax_dcl.add_patch(rect)
             ax_dcl.plot([pos, x_fim], [y_tail, y_tail], color="#000000", linewidth=1.15, zorder=5)
 
-            # Densidade controlada de setas internas (máx. 6 por bloco para não poluir)
             n_setas = max(2, min(6, int(round(comp_dist / max(1.2, s * 1.4))) + 1))
             for xs in np.linspace(pos, x_fim, n_setas):
                 draw_tech_arrow(ax_dcl, (xs, y_tail), (xs, y_head), color="#000000", lw=0.85, scale=8.5)
@@ -562,12 +562,25 @@ def plotar_dcl(ax_dcl, mostrar_reacoes=False):
             ax_dcl.text(x_tail, y_lbl, lbl, ha="center", va=va_align, color=c_ink, fontsize=8.8)
 
         elif c["tipo"] == "Momento":
-            r_arc = 0.50 * s
+            # Arco posicionado logo ACIMA da viga (sem cruzar a viga nem poluir o centro)
+            r_arc = 0.34 * s
+            y_arc_center = y_top + 0.62 * s
             lbl = f"{mag_txt} kNm"
-            if c["opcoes"] == "Anti-horário":
-                p_ini, p_fim, rad_c = (pos, -r_arc), (pos, r_arc), 0.85
+
+            # Ponto exato na face superior da viga + linha de chamada curta até o arco
+            ax_dcl.scatter([pos], [y_top], color="#000000", s=11, zorder=8)
+            ax_dcl.plot([pos, pos], [y_top, y_arc_center - r_arc * 0.55], color="#555555", linestyle=":", linewidth=0.85, zorder=5)
+
+            if forca < 0:
+                # Anti-horário (CCW): arco superior da direita para a esquerda
+                p_ini = (pos + r_arc, y_arc_center)
+                p_fim = (pos - r_arc, y_arc_center)
+                rad_c = 0.85
             else:
-                p_ini, p_fim, rad_c = (pos, r_arc), (pos, -r_arc), -0.85
+                # Horário (CW): arco superior da esquerda para a direita
+                p_ini = (pos - r_arc, y_arc_center)
+                p_fim = (pos + r_arc, y_arc_center)
+                rad_c = -0.85
 
             arco = patches.FancyArrowPatch(
                 p_ini,
@@ -579,15 +592,15 @@ def plotar_dcl(ax_dcl, mostrar_reacoes=False):
                 zorder=7
             )
             ax_dcl.add_patch(arco)
-            ax_dcl.scatter([pos], [0], color="#000000", s=10, zorder=8)
 
-            y_lbl, tier = top_placer.place(pos, lbl, min_clearance_y=r_arc + 0.14 * s)
-            if y_lbl > r_arc + 0.20 * s:
-                ax_dcl.plot([pos, pos], [r_arc + 0.05 * s, y_lbl - 0.04 * s], color="#666666", linestyle=":", linewidth=0.75, zorder=4)
+            y_topo_arco = y_arc_center + r_arc * 0.65
+            y_lbl, tier = top_placer.place(pos, lbl, min_clearance_y=y_topo_arco + 0.14 * s)
+            if y_lbl > y_topo_arco + 0.22 * s:
+                ax_dcl.plot([pos, pos], [y_topo_arco + 0.04 * s, y_lbl - 0.04 * s], color="#666666", linestyle=":", linewidth=0.75, zorder=4)
             ax_dcl.text(pos, y_lbl, lbl, ha="center", va="bottom", color="#000000", fontsize=8.8)
             max_y_top = max(max_y_top, y_lbl + 0.35 * s)
 
-    # --- REAÇÕES DE APOIO (Traço tracejado para incógnita, sólido para solução; sem +/-) ---
+    # --- REAÇÕES DE APOIO (Monocromático técnico; sem sinais +/- no DCL) ---
     y_reac_ini = min(base_a, base_b) - 1.15 * s
     y_reac_txt = y_reac_ini - 0.14 * s
     min_y_bot = min(min_y_bot, y_reac_txt - 0.42 * s)
@@ -607,7 +620,6 @@ def plotar_dcl(ax_dcl, mostrar_reacoes=False):
             draw_tech_arrow(ax_dcl, (pos_b + 1.75 * s, y_h), (pos_b + 0.48 * s, y_h), color="#000000", lw=1.15, scale=10.5, ls="--")
             ax_dcl.text(pos_b + 1.88 * s, y_h, "H_B = ?", ha="left", va="center", color="#000000", fontsize=8.8)
     else:
-        # Reação Vertical A
         if abs(ray) > 1e-3:
             if ray > 0:
                 draw_tech_arrow(ax_dcl, (pos_a, y_reac_ini), (pos_a, base_a - 0.05 * s), color="#000000", lw=1.45, scale=11.5)
@@ -615,7 +627,6 @@ def plotar_dcl(ax_dcl, mostrar_reacoes=False):
                 draw_tech_arrow(ax_dcl, (pos_a, base_a - 0.05 * s), (pos_a, y_reac_ini), color="#000000", lw=1.45, scale=11.5)
         ax_dcl.text(pos_a, y_reac_txt, f"R_A = {abs(ray):.2f} kN", ha="center", va="top", color="#000000", fontweight="bold", fontsize=8.8)
 
-        # Reação Vertical B
         if abs(rb) > 1e-3:
             if rb > 0:
                 draw_tech_arrow(ax_dcl, (pos_b, y_reac_ini), (pos_b, base_b - 0.05 * s), color="#000000", lw=1.45, scale=11.5)
@@ -623,7 +634,6 @@ def plotar_dcl(ax_dcl, mostrar_reacoes=False):
                 draw_tech_arrow(ax_dcl, (pos_b, base_b - 0.05 * s), (pos_b, y_reac_ini), color="#000000", lw=1.45, scale=11.5)
         ax_dcl.text(pos_b, y_reac_txt, f"R_B = {abs(rb):.2f} kN", ha="center", va="top", color="#000000", fontweight="bold", fontsize=8.8)
 
-        # Reação Horizontal
         y_h = y_bot - 0.38 * s
         if pino_em_a:
             if abs(ha) > 1e-3:
@@ -638,7 +648,7 @@ def plotar_dcl(ax_dcl, mostrar_reacoes=False):
                 draw_tech_arrow(ax_dcl, p_t, p_h, color="#000000", lw=1.45, scale=11.5)
             ax_dcl.text(pos_b + 1.88 * s, y_h, f"H_B = {abs(hb):.2f} kN", ha="left", va="center", color="#000000", fontweight="bold", fontsize=8.8)
 
-    # --- RÉGUA DE COTAS TÉCNICA (Posicionada dinamicamente abaixo de tudo, sem colisão) ---
+    # --- RÉGUA DE COTAS TÉCNICA (Sem sobreposição) ---
     y_ruler = min_y_bot - 0.55 * s
     c_dim = "#222222"
 
@@ -653,14 +663,12 @@ def plotar_dcl(ax_dcl, mostrar_reacoes=False):
     ax_dcl.plot([0.0, 0.0], [y_ruler - 0.14 * s, y_ruler + 0.25 * s], color="#555555", linewidth=0.8)
     ax_dcl.plot([float(vao), float(vao)], [y_ruler - 0.14 * s, y_ruler + 0.25 * s], color="#555555", linewidth=0.8)
 
-    # Traços exatos para todas as coordenadas internas + rótulos apenas onde não há colisão
     coords_internas = sorted(px for px in pontos_cota if 0.0 < px < float(vao))
     ruler_placer = LabelPlacer(vao, y_base=y_ruler + 0.12 * s, direction=1, tier_step=0.34 * s)
 
     for px in coords_internas:
         ax_dcl.plot([px, px], [y_ruler - 0.08 * s, y_ruler + 0.09 * s], color=c_dim, linewidth=0.9)
         rot = f"x={fmt_num(px)}"
-        # Verifica se cabe em no máximo 2 níveis acima da linha de cota para evitar poluição em 20 cargas
         y_cand, tier = ruler_placer.place(px, rot)
         if tier <= 1:
             ax_dcl.text(px, y_cand, rot, ha="center", va="bottom", color="#333333", fontsize=7.8)
@@ -669,25 +677,24 @@ def plotar_dcl(ax_dcl, mostrar_reacoes=False):
     ax_dcl.set_ylim(y_ruler - 0.65 * s, max_y_top + 0.25 * s)
     ax_dcl.axis("off")
 
-    # Retorna razão de aspecto vertical para dimensionar a figura proporcionalmente
     span_x = 1.38 * vao
     span_y = (max_y_top + 0.25 * s) - (y_ruler - 0.65 * s)
     return span_y / span_x
 
 
-def anotar_picos(ax, x_arr, y_arr, unidade, inverter=False):
-    """Destaca valores máximo e mínimo em preto nos diagramas."""
+def anotar_picos(ax, x_arr, y_arr, unidade, cor, inverter=False):
+    """Destaca valores máximo e mínimo nos diagramas de esforços internos."""
     if np.max(np.abs(y_arr)) < 1e-4:
         return
     idx_max = int(np.argmax(y_arr))
     idx_min = int(np.argmin(y_arr))
 
     for idx in {idx_max, idx_min}:
-        val = y_arr[idx]
+        val = limpar_zero(y_arr[idx])
         if abs(val) < 1e-3:
             continue
-        ax.scatter([x_arr[idx]], [val], color="#000000", s=16, zorder=6)
-        desloc_y = -10 if (val > 0 and not inverter) or (val < 0 and inverter) else 8
+        ax.scatter([x_arr[idx]], [val], color=cor, s=20, zorder=6)
+        desloc_y = -11 if (val > 0 and not inverter) or (val < 0 and inverter) else 8
         ax.annotate(
             f"{val:.2f} {unidade}",
             xy=(x_arr[idx], val),
@@ -695,9 +702,10 @@ def anotar_picos(ax, x_arr, y_arr, unidade, inverter=False):
             textcoords="offset points",
             ha="center",
             va="center",
-            fontsize=8.2,
-            color="#000000",
-            bbox=dict(boxstyle="round,pad=0.15", facecolor="white", edgecolor="#9CA3AF", linewidth=0.6, alpha=0.92)
+            fontsize=8.3,
+            fontweight="semibold",
+            color="#0F172A",
+            bbox=dict(boxstyle="round,pad=0.16", facecolor="white", edgecolor="#CBD5E1", linewidth=0.7, alpha=0.92)
         )
 
 
@@ -738,7 +746,6 @@ with col_plot:
         else:
             m3.metric("Reação Horizontal B (H_B)", f"{abs(hb):.2f} kN", "→ Direita" if hb >= 0 else "← Esquerda")
 
-        # Calcula altura ideal para o DCL no modo resolvido antes de montar os subplots
         fig_tmp, ax_tmp = plt.subplots()
         ratio_dcl = plotar_dcl(ax_tmp, mostrar_reacoes=True)
         plt.close(fig_tmp)
@@ -751,42 +758,45 @@ with col_plot:
             gridspec_kw={"height_ratios": [h_ratio_dcl, 1.0, 1.0, 1.35]},
             sharex=True
         )
-        fig.subplots_adjust(hspace=0.25)
+        fig.subplots_adjust(hspace=0.26)
 
-        # --- DCL RESOLVIDO ---
+        # --- DCL RESOLVIDO (Monocromático técnico) ---
         plotar_dcl(ax_dcl, mostrar_reacoes=True)
 
-        # --- ESFORÇO NORMAL N(x) ---
-        ax_n.plot(X, N, color="#000000", linewidth=1.45)
-        ax_n.fill_between(X, 0, N, where=(N >= 0), color="#9CA3AF", alpha=0.25)
-        ax_n.fill_between(X, 0, N, where=(N < 0), color="#6B7280", alpha=0.35)
-        ax_n.axhline(0, color="#000000", linewidth=0.9)
-        ax_n.set_ylabel("Normal N\n[kN]", fontweight="bold", fontsize=9.0, color="#000000")
-        anotar_picos(ax_n, X, N, "kN")
+        # --- ESFORÇO NORMAL N(x) (Colorido) ---
+        c_n = "#E67E22"
+        ax_n.plot(X, N, color=c_n, linewidth=1.8)
+        ax_n.fill_between(X, 0, N, where=(N >= 0), color="#E67E22", alpha=0.25)
+        ax_n.fill_between(X, 0, N, where=(N < 0), color="#D35400", alpha=0.28)
+        ax_n.axhline(0, color="#1E293B", linewidth=1.0)
+        ax_n.set_ylabel("Normal (N)\n[kN]", fontweight="bold", fontsize=9.2, color="#1E293B")
+        anotar_picos(ax_n, X, N, "kN", c_n)
 
-        # --- ESFORÇO CORTANTE V(x) ---
-        ax_v.plot(X, V, color="#000000", linewidth=1.45)
-        ax_v.fill_between(X, 0, V, where=(V >= 0), color="#9CA3AF", alpha=0.25)
-        ax_v.fill_between(X, 0, V, where=(V < 0), color="#6B7280", alpha=0.35)
-        ax_v.axhline(0, color="#000000", linewidth=0.9)
-        ax_v.set_ylabel("Cortante V\n[kN]", fontweight="bold", fontsize=9.0, color="#000000")
-        anotar_picos(ax_v, X, V, "kN")
+        # --- ESFORÇO CORTANTE V(x) (Colorido) ---
+        c_v = "#2980B9"
+        ax_v.plot(X, V, color=c_v, linewidth=1.8)
+        ax_v.fill_between(X, 0, V, where=(V >= 0), color="#3498DB", alpha=0.25)
+        ax_v.fill_between(X, 0, V, where=(V < 0), color="#E74C3C", alpha=0.25)
+        ax_v.axhline(0, color="#1E293B", linewidth=1.0)
+        ax_v.set_ylabel("Cortante (V)\n[kN]", fontweight="bold", fontsize=9.2, color="#1E293B")
+        anotar_picos(ax_v, X, V, "kN", c_v)
 
-        # --- MOMENTO FLETOR M(x) ---
-        ax_m.plot(X, M, color="#000000", linewidth=1.45)
-        ax_m.fill_between(X, 0, M, where=(M >= 0), color="#9CA3AF", alpha=0.25)
-        ax_m.fill_between(X, 0, M, where=(M < 0), color="#6B7280", alpha=0.35)
-        ax_m.axhline(0, color="#000000", linewidth=0.9)
-        ax_m.set_ylabel("Momento M\n[kNm]", fontweight="bold", fontsize=9.0, color="#000000")
+        # --- MOMENTO FLETOR M(x) (Colorido) ---
+        c_m = "#8E44AD"
+        ax_m.plot(X, M, color=c_m, linewidth=1.8)
+        ax_m.fill_between(X, 0, M, where=(M >= 0), color="#9B59B6", alpha=0.25)
+        ax_m.fill_between(X, 0, M, where=(M < 0), color="#E74C3C", alpha=0.25)
+        ax_m.axhline(0, color="#1E293B", linewidth=1.0)
+        ax_m.set_ylabel("Momento (M)\n[kNm]", fontweight="bold", fontsize=9.2, color="#1E293B")
         ax_m.invert_yaxis()
-        ax_m.set_xlabel("Posição ao longo da viga X (m)", fontweight="bold", fontsize=9.5, color="#000000")
-        anotar_picos(ax_m, X, M, "kNm", inverter=True)
+        ax_m.set_xlabel("Posição da Viga X (m)", fontweight="bold", fontsize=9.5, color="#1E293B")
+        anotar_picos(ax_m, X, M, "kNm", c_m, inverter=True)
 
         for ax in [ax_n, ax_v, ax_m]:
-            ax.grid(True, which="major", linestyle=":", linewidth=0.7, color="#D1D5DB")
+            ax.grid(True, which="major", linestyle="--", linewidth=0.7, color="#CBD5E1", alpha=0.8)
             ax.spines["top"].set_visible(False)
             ax.spines["right"].set_visible(False)
-            ax.tick_params(labelsize=8.2, colors="#000000")
+            ax.tick_params(labelsize=8.4, colors="#334155")
 
         st.pyplot(fig)
         plt.close(fig)
