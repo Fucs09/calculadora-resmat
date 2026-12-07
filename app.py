@@ -1,3 +1,4 @@
+import random
 import streamlit as st
 import pandas as pd
 import numpy as np
@@ -21,9 +22,37 @@ plt.rcParams.update({
 st.title("Calculadora Estrutural — Resistência dos Materiais I")
 st.caption("Análise Estática de Vigas Isostáticas e Diagramas de Esforços Internos | FCEE — UERJ")
 
-# Controle de estado do Modo Estudo (oculta resultados por padrão)
+NUM_LINHAS_TABELA = 20
+
+def criar_dataframe_padrao():
+    tipos = ["Pontual", "Distribuída", "Inclinada", "Momento"] + [None] * (NUM_LINHAS_TABELA - 4)
+    forcas = [6.0, -2.0, -4.0, 3.0] + [None] * (NUM_LINHAS_TABELA - 4)
+    pos = [10.0, 12.0, 5.0, 2.0] + [None] * (NUM_LINHAS_TABELA - 4)
+    params = [0.0, 4.0, 60.0, 0.0] + [None] * (NUM_LINHAS_TABELA - 4)
+    opcoes = ["N/A", "N/A", "Esquerda", "Horário"] + ["N/A"] * (NUM_LINHAS_TABELA - 4)
+    return pd.DataFrame({
+        "Tipo": tipos,
+        "Força (kN/kNm)": forcas,
+        "Posição X (m)": pos,
+        "Parâmetro (m ou °)": params,
+        "Opções (Dir/Sentido)": opcoes
+    })
+
+# Inicialização do Estado da Sessão
 if "mostrar_resultados" not in st.session_state:
     st.session_state.mostrar_resultados = False
+if "vao_input" not in st.session_state:
+    st.session_state.vao_input = 26.0
+if "pos_a_input" not in st.session_state:
+    st.session_state.pos_a_input = 0.0
+if "pos_b_input" not in st.session_state:
+    st.session_state.pos_b_input = 26.0
+if "vinculo_a_input" not in st.session_state:
+    st.session_state.vinculo_a_input = "Pino (2º Grau)"
+if "df_cargas_base" not in st.session_state:
+    st.session_state.df_cargas_base = criar_dataframe_padrao()
+if "editor_versao" not in st.session_state:
+    st.session_state.editor_versao = 0
 
 def ocultar_resultados():
     st.session_state.mostrar_resultados = False
@@ -41,16 +70,143 @@ def fmt_num(val):
         return "0"
     return f"{val:.2f}".rstrip("0").rstrip(".")
 
+def gerar_viga_aleatoria(tipos_permitidos, qtd_cargas, permitir_balanco):
+    """Sorteia geometria, vínculos e carregamentos didáticos para treino dos alunos."""
+    vao_novo = float(random.choice([8, 10, 12, 14, 16, 18, 20, 24]))
+    vao_int = int(vao_novo)
+
+    if permitir_balanco and random.random() < 0.65:
+        max_balanco = max(1, vao_int // 4)
+        pos_a_novo = float(random.randint(0, max_balanco))
+        pos_b_novo = float(random.randint(vao_int - max_balanco, vao_int))
+        if pos_b_novo - pos_a_novo < 4:
+            pos_a_novo = 0.0
+            pos_b_novo = vao_novo
+    else:
+        pos_a_novo = 0.0
+        pos_b_novo = vao_novo
+
+    vinculo_a_novo = random.choice(["Pino (2º Grau)", "Rolete (1º Grau)"])
+
+    tipos_list = []
+    forcas_list = []
+    pos_list = []
+    params_list = []
+    opcoes_list = []
+
+    posicoes_usadas = set()
+
+    for _ in range(qtd_cargas):
+        tipo = random.choice(tipos_permitidos)
+        sinal = random.choice([-1.0, 1.0])
+
+        # Evita sobrepor pontos de aplicação idênticos quando há espaço na barra
+        candidatos_x = [x for x in range(1, vao_int) if x not in posicoes_usadas]
+        if not candidatos_x:
+            candidatos_x = list(range(0, vao_int + 1))
+
+        if tipo == "Pontual":
+            x_pos = float(random.choice(candidatos_x))
+            posicoes_usadas.add(int(x_pos))
+            mag = float(random.choice([2, 3, 4, 5, 6, 8, 10, 12]))
+            tipos_list.append("Pontual")
+            forcas_list.append(sinal * mag)
+            pos_list.append(x_pos)
+            params_list.append(0.0)
+            opcoes_list.append("N/A")
+
+        elif tipo == "Distribuída":
+            candidatos_inicio = [x for x in range(0, max(1, vao_int - 2)) if x not in posicoes_usadas]
+            if not candidatos_inicio:
+                candidatos_inicio = list(range(0, max(1, vao_int - 2)))
+            x_pos = float(random.choice(candidatos_inicio))
+            posicoes_usadas.add(int(x_pos))
+            comp_max = min(8, vao_int - int(x_pos))
+            comp = float(random.randint(2, max(2, comp_max)))
+            mag = float(random.choice([1, 2, 3, 4, 5]))
+            tipos_list.append("Distribuída")
+            forcas_list.append(sinal * mag)
+            pos_list.append(x_pos)
+            params_list.append(comp)
+            opcoes_list.append("N/A")
+
+        elif tipo == "Inclinada":
+            x_pos = float(random.choice(candidatos_x))
+            posicoes_usadas.add(int(x_pos))
+            mag = float(random.choice([2, 4, 5, 6, 8, 10]))
+            angulo = float(random.choice([30.0, 45.0, 60.0]))
+            direcao = random.choice(["Direita", "Esquerda"])
+            tipos_list.append("Inclinada")
+            forcas_list.append(sinal * mag)
+            pos_list.append(x_pos)
+            params_list.append(angulo)
+            opcoes_list.append(direcao)
+
+        elif tipo == "Momento":
+            x_pos = float(random.choice(candidatos_x))
+            posicoes_usadas.add(int(x_pos))
+            mag = float(random.choice([2, 3, 4, 5, 6, 8, 10, 12]))
+            sentido = random.choice(["Horário", "Anti-horário"])
+            forca_m = mag if sentido == "Horário" else -mag
+            tipos_list.append("Momento")
+            forcas_list.append(forca_m)
+            pos_list.append(x_pos)
+            params_list.append(0.0)
+            opcoes_list.append(sentido)
+
+    restantes = NUM_LINHAS_TABELA - len(tipos_list)
+    tipos_list += [None] * restantes
+    forcas_list += [None] * restantes
+    pos_list += [None] * restantes
+    params_list += [None] * restantes
+    opcoes_list += ["N/A"] * restantes
+
+    st.session_state.vao_input = vao_novo
+    st.session_state.pos_a_input = pos_a_novo
+    st.session_state.pos_b_input = pos_b_novo
+    st.session_state.vinculo_a_input = vinculo_a_novo
+    st.session_state.df_cargas_base = pd.DataFrame({
+        "Tipo": tipos_list,
+        "Força (kN/kNm)": forcas_list,
+        "Posição X (m)": pos_list,
+        "Parâmetro (m ou °)": params_list,
+        "Opções (Dir/Sentido)": opcoes_list
+    })
+    st.session_state.editor_versao += 1
+    st.session_state.mostrar_resultados = False
+
+
 # 2. Layout Principal
 col_input, col_plot = st.columns([1.15, 2.05], gap="large")
 
 with col_input:
+    with st.expander("Gerador de Vigas Aleatórias (Modo Treino)", expanded=True):
+        tipos_escolhidos = st.multiselect(
+            "Tipos de solicitação permitidos:",
+            options=["Pontual", "Distribuída", "Inclinada", "Momento"],
+            default=["Pontual", "Distribuída", "Inclinada", "Momento"],
+            help="Selecione apenas os tipos de carga que deseja praticar no momento."
+        )
+        c_qtd, c_bal = st.columns([1.1, 1.0])
+        with c_qtd:
+            qtd_sorteio = st.slider("Nº de cargas", min_value=1, max_value=8, value=3)
+        with c_bal:
+            st.markdown("<div style='height: 26px;'></div>", unsafe_allow_html=True)
+            permitir_balanco = st.checkbox("Incluir balanços", value=True)
+
+        if st.button("Gerar Nova Viga Aleatória", type="primary", use_container_width=True):
+            if not tipos_escolhidos:
+                st.warning("Selecione pelo menos um tipo de carga para gerar a viga.")
+            else:
+                gerar_viga_aleatoria(tipos_escolhidos, qtd_sorteio, permitir_balanco)
+                st.rerun()
+
     st.subheader("1. Geometria e Vínculos")
     vao = st.number_input(
         "Comprimento Total da Viga L (m)",
         min_value=1.0,
-        value=26.0,
         step=1.0,
+        key="vao_input",
         on_change=ocultar_resultados
     )
 
@@ -60,13 +216,14 @@ with col_input:
         pos_a_raw = st.number_input(
             "Posição xA (m)",
             min_value=0.0,
-            value=0.0,
             step=1.0,
+            key="pos_a_input",
             on_change=ocultar_resultados
         )
         vinculo_a = st.selectbox(
             "Vínculo em A",
             ["Pino (2º Grau)", "Rolete (1º Grau)"],
+            key="vinculo_a_input",
             on_change=ocultar_resultados
         )
 
@@ -75,8 +232,8 @@ with col_input:
         pos_b_raw = st.number_input(
             "Posição xB (m)",
             min_value=0.0,
-            value=float(vao),
             step=1.0,
+            key="pos_b_input",
             on_change=ocultar_resultados
         )
         vinculo_b = "Rolete (1º Grau)" if vinculo_a == "Pino (2º Grau)" else "Pino (2º Grau)"
@@ -99,23 +256,9 @@ with col_input:
     st.subheader("2. Carregamentos Aplicados (até 20 ações)")
     st.markdown("Na tabela, use **`+` para cima** e **`-` para baixo**. No DCL, apenas as setas indicam o sentido.")
 
-    num_linhas = 20
-    tipos = ["Pontual", "Distribuída", "Inclinada", "Momento"] + [None] * (num_linhas - 4)
-    forcas = [6.0, -2.0, -4.0, 3.0] + [None] * (num_linhas - 4)
-    pos = [10.0, 12.0, 5.0, 2.0] + [None] * (num_linhas - 4)
-    params = [0.0, 4.0, 60.0, 0.0] + [None] * (num_linhas - 4)
-    opcoes = ["N/A", "N/A", "Esquerda", "Horário"] + ["N/A"] * (num_linhas - 4)
-
-    dados_iniciais = pd.DataFrame({
-        "Tipo": tipos,
-        "Força (kN/kNm)": forcas,
-        "Posição X (m)": pos,
-        "Parâmetro (m ou °)": params,
-        "Opções (Dir/Sentido)": opcoes
-    })
-
     df_cargas = st.data_editor(
-        dados_iniciais,
+        st.session_state.df_cargas_base,
+        key=f"editor_cargas_{st.session_state.editor_versao}",
         num_rows="dynamic",
         on_change=ocultar_resultados,
         column_config={
@@ -148,6 +291,8 @@ with col_input:
 
 # 2.5. PRÉ-PROCESSAMENTO DAS CARGAS
 cargas = []
+pontos_criticos = {0.0, float(vao), pos_a, pos_b}
+
 for _, row in df_cargas.iterrows():
     tipo = row.get("Tipo")
     if pd.isna(tipo) or tipo is None or tipo == "":
@@ -178,6 +323,7 @@ for _, row in df_cargas.iterrows():
         param = max(0.0, min(float(vao) - pos, param))
         if param <= 1e-9:
             continue
+        pontos_criticos.add(pos + param)
 
     if tipo == "Momento":
         if opcoes == "Horário":
@@ -189,6 +335,7 @@ for _, row in df_cargas.iterrows():
     else:
         forca = forca_raw  # (+) para cima, (-) para baixo
 
+    pontos_criticos.add(pos)
     cargas.append({"tipo": tipo, "forca": forca, "pos": pos, "param": param, "opcoes": opcoes})
 
 # 3. MOTOR MATEMÁTICO ALGÉBRICO (+ Cima, - Baixo, + Direita, + Horário)
@@ -245,8 +392,17 @@ else:
     fx_a = 0.0
     fx_b = limpar_zero(-soma_fx)
 
-# 3.5. DISCRETIZAÇÃO DE MACAULAY (1.000 pontos)
-X = np.linspace(0, float(vao), 1000)
+# 3.5. DISCRETIZAÇÃO DE MACAULAY (incluindo pontos exatos de descontinuidade)
+pts_extras = []
+eps = 1e-6 * float(vao)
+for px in pontos_criticos:
+    if px - eps >= 0.0:
+        pts_extras.append(px - eps)
+    pts_extras.append(px)
+    if px + eps <= float(vao):
+        pts_extras.append(px + eps)
+
+X = np.unique(np.concatenate([np.linspace(0, float(vao), 1000), np.array(pts_extras)]))
 N, V, M = np.zeros_like(X), np.zeros_like(X), np.zeros_like(X)
 
 V += np.where(X >= pos_a, ray, 0)
@@ -311,13 +467,11 @@ class LabelPlacer:
                     tier += 1
                     continue
 
-            # Checa colisão horizontal com outros rótulos da mesma camada
             conflict_lbl = any(not (x1 + pad_x < ox0 or x0 - pad_x > ox1) for (ox0, ox1) in self.lanes[tier])
             if conflict_lbl:
                 tier += 1
                 continue
 
-            # Checa colisão 2D com elementos gráficos (caixas distribuídas, setas inclinadas, arcos)
             if self.direction > 0:
                 ly0, ly1 = y_cand - 0.03 * self.text_h, y_cand + self.text_h
             else:
@@ -634,7 +788,6 @@ def plotar_dcl(ax_dcl, mostrar_reacoes=False):
 
     # --- REAÇÕES DE APOIO (Apenas fora do Modo Estudo) ---
     if mostrar_reacoes:
-        # Evita que as setas Ra/Rb atravessem rótulos inferiores próximos aos apoios
         y_inicio_seta_a = base_a - 0.06 * s
         y_inicio_seta_b = base_b - 0.06 * s
         for (bx0, bx1, by_low) in bot_label_boxes:
@@ -681,7 +834,6 @@ def plotar_dcl(ax_dcl, mostrar_reacoes=False):
     f_ruler = 7.3 if n_internas > 8 else 7.8
     char_f_ruler = 0.0102 if n_internas > 8 else 0.0115
 
-    # Calcula previamente as camadas de x=... para reservar a altura exata sem colidir com Ra/Rb
     ruler_placer = LabelPlacer(vao, y_base=0.0, direction=1, tier_step=0.32 * s, char_factor=char_f_ruler, text_h=0.26 * s)
     ruler_layout = []
     max_tier_ruler = 0
@@ -695,7 +847,6 @@ def plotar_dcl(ax_dcl, mostrar_reacoes=False):
     y_ruler = min_y_bot - 0.38 * s - altura_camadas_ruler
     c_dim = "#222222"
 
-    # Linhas pontilhadas verticais ligando o início/fim de cada força e apoio até a linha da largura
     for px in sorted(pontos_cota):
         ax_dcl.plot(
             [px, px],
@@ -800,7 +951,6 @@ with col_plot:
         else:
             m3.metric("Reação Horizontal B (FxB)", f"{abs(fx_b):.2f} kN", "→ Direita" if fx_b >= 0 else "← Esquerda")
 
-        # Mede a proporção exata do DCL para ajustar a altura do primeiro subplot sem sobras
         fig_tmp, ax_tmp = plt.subplots()
         ratio_dcl = plotar_dcl(ax_tmp, mostrar_reacoes=True)
         plt.close(fig_tmp)
