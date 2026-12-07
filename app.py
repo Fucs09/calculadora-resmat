@@ -281,18 +281,21 @@ for c in cargas:
 
 # 4. MOTOR GRÁFICO: DCL MONOCROMÁTICO TÉCNICO + DIAGRAMAS COLORIDOS
 class LabelPlacer:
-    """Distribui rótulos em camadas verticais para evitar colisões mesmo com 20 forças."""
-    def __init__(self, vao, y_base, direction=1, tier_step=0.45):
+    """Distribui rótulos em camadas verticais evitando colisões com outros textos e elementos gráficos."""
+    def __init__(self, vao, y_base, direction=1, tier_step=0.45, char_factor=0.0138, text_h=0.30):
         self.vao = vao
         self.y_base = y_base
-        self.direction = direction  # +1 acima da viga, -1 abaixo da viga
+        self.direction = direction  # +1 acima, -1 abaixo
         self.tier_step = tier_step
+        self.char_factor = char_factor
+        self.text_h = text_h
         self.lanes = []
 
-    def place(self, x, text, min_clearance_y=None):
-        w = max(0.052 * self.vao, len(text) * 0.0132 * self.vao)
+    def place(self, x, text, min_clearance_y=None, obstacles=None):
+        w = max(0.048 * self.vao, len(text) * self.char_factor * self.vao)
         x0, x1 = x - w / 2.0, x + w / 2.0
-        pad = 0.014 * self.vao
+        pad_x = 0.012 * self.vao
+        obstacles = obstacles or []
 
         tier = 0
         while True:
@@ -308,11 +311,28 @@ class LabelPlacer:
                     tier += 1
                     continue
 
-            conflict = any(not (x1 + pad < ox0 or x0 - pad > ox1) for (ox0, ox1) in self.lanes[tier])
-            if not conflict:
-                self.lanes[tier].append((x0, x1))
-                return y_cand, tier
-            tier += 1
+            # Checa colisão horizontal com outros rótulos da mesma camada
+            conflict_lbl = any(not (x1 + pad_x < ox0 or x0 - pad_x > ox1) for (ox0, ox1) in self.lanes[tier])
+            if conflict_lbl:
+                tier += 1
+                continue
+
+            # Checa colisão 2D com elementos gráficos (caixas distribuídas, setas inclinadas, arcos)
+            if self.direction > 0:
+                ly0, ly1 = y_cand - 0.03 * self.text_h, y_cand + self.text_h
+            else:
+                ly0, ly1 = y_cand - self.text_h, y_cand + 0.03 * self.text_h
+
+            conflict_obs = any(
+                not (x1 + pad_x < bx0 or x0 - pad_x > bx1 or ly1 < by0 or ly0 > by1)
+                for (bx0, bx1, by0, by1) in obstacles
+            )
+            if conflict_obs:
+                tier += 1
+                continue
+
+            self.lanes[tier].append((x0, x1))
+            return y_cand, tier
 
 
 def draw_tech_arrow(ax, p_tail, p_head, color="#000000", lw=1.35, scale=11.5, ls="-", zorder=6):
@@ -340,10 +360,9 @@ def plotar_dcl(ax_dcl, mostrar_reacoes=False):
         if mostrar_reacoes
         else "Diagrama de Corpo Livre (DCL) — Modelo Estrutural"
     )
-    ax_dcl.set_title(titulo, fontweight="bold", fontsize=11.5, pad=10, color="#000000", loc="left")
+    ax_dcl.set_title(titulo, fontweight="bold", fontsize=11.5, pad=8, color="#000000", loc="left")
 
-    # Fundo branco limpo para impedir que linhas pontilhadas cortem rótulos inferiores
-    lbl_bg = dict(boxstyle="square,pad=0.12", facecolor="#FFFFFF", edgecolor="none", alpha=0.95)
+    lbl_bg = dict(boxstyle="square,pad=0.10", facecolor="#FFFFFF", edgecolor="none", alpha=0.95)
 
     # --- VIGA TÉCNICA MONOCROMÁTICA ---
     h_viga = 0.28 * s
@@ -434,20 +453,20 @@ def plotar_dcl(ax_dcl, mostrar_reacoes=False):
     base_a = draw_support(pos_a, 2 if pino_em_a else 1, "A", label_side="right")
     base_b = draw_support(pos_b, 1 if pino_em_a else 2, "B", label_side="left")
 
-    # --- CARGAS APLICADAS COM GERENCIAMENTO ANTI-SOBREPOSIÇÃO ---
+    # --- PASSO 1: DESENHO GEOMÉTRICO DAS CARGAS E REGISTRO DE OBSTÁCULOS ---
     pontos_cota = {0.0, float(vao), pos_a, pos_b}
     c_ink = "#000000"
 
-    top_placer = LabelPlacer(vao, y_base=y_top + 1.50 * s, direction=1, tier_step=0.44 * s)
-    bot_placer = LabelPlacer(vao, y_base=y_bot - 1.50 * s, direction=-1, tier_step=0.44 * s)
-
     dist_top_layers = []
     dist_bot_layers = []
+    obs_top = []
+    obs_bot = [
+        (pos_a - 0.85 * s, pos_a + 0.95 * s, base_a - 0.05 * s, y_bot),
+        (pos_b - 0.95 * s, pos_b + 0.85 * s, base_b - 0.05 * s, y_bot),
+    ]
+    labels_pendentes = []
 
     cargas_ord = sorted(cargas, key=lambda item: (item["pos"], item["tipo"]))
-
-    max_y_top = y_top + 1.8 * s
-    min_y_bot = min(base_a, base_b) - 0.45 * s
 
     for c in cargas_ord:
         pos = c["pos"]
@@ -460,23 +479,14 @@ def plotar_dcl(ax_dcl, mostrar_reacoes=False):
             lbl = f"{mag_txt} kN"
             if forca < 0:
                 p_tail, p_head = (pos, y_top + comp), (pos, y_top)
-                y_lbl, tier = top_placer.place(pos, lbl)
-                va_align = "bottom"
-                if tier > 0:
-                    ax_dcl.plot([pos, pos], [y_top + comp, y_lbl - 0.04 * s], color="#666666", linestyle=":", linewidth=0.75, zorder=4)
-                max_y_top = max(max_y_top, y_lbl + 0.35 * s)
-                lbl_box = None
+                draw_tech_arrow(ax_dcl, p_tail, p_head, color=c_ink, lw=1.35, scale=11.5)
+                obs_top.append((pos - 0.18 * s, pos + 0.18 * s, y_top, y_top + comp))
+                labels_pendentes.append(("top", pos, lbl, y_top + comp + 0.10 * s, (pos, y_top + comp)))
             else:
                 p_tail, p_head = (pos, y_bot - comp), (pos, y_bot)
-                y_lbl, tier = bot_placer.place(pos, lbl)
-                va_align = "top"
-                if tier > 0:
-                    ax_dcl.plot([pos, pos], [y_bot - comp, y_lbl + 0.04 * s], color="#666666", linestyle=":", linewidth=0.75, zorder=4)
-                min_y_bot = min(min_y_bot, y_lbl - 0.35 * s)
-                lbl_box = lbl_bg
-
-            draw_tech_arrow(ax_dcl, p_tail, p_head, color=c_ink, lw=1.35, scale=11.5)
-            ax_dcl.text(pos, y_lbl, lbl, ha="center", va=va_align, color=c_ink, fontsize=8.8, bbox=lbl_box, zorder=7)
+                draw_tech_arrow(ax_dcl, p_tail, p_head, color=c_ink, lw=1.35, scale=11.5)
+                obs_bot.append((pos - 0.18 * s, pos + 0.18 * s, y_bot - comp, y_bot))
+                labels_pendentes.append(("bot", pos, lbl, y_bot - comp - 0.10 * s, (pos, y_bot - comp)))
 
         elif c["tipo"] == "Distribuída":
             x_fim = pos + c["param"]
@@ -495,14 +505,10 @@ def plotar_dcl(ax_dcl, mostrar_reacoes=False):
                         break
                     layer_idx += 1
 
-                h_dist = (0.90 + layer_idx * 0.42) * s
+                h_dist = (0.90 + layer_idx * 0.45) * s
                 y_base_r, y_tail, y_head = y_top, y_top + h_dist, y_top
-                y_lbl, tier = top_placer.place(x_mid, lbl, min_clearance_y=y_tail + 0.12 * s)
-                va_align = "bottom"
-                if y_lbl > y_tail + 0.18 * s:
-                    ax_dcl.plot([x_mid, x_mid], [y_tail, y_lbl - 0.04 * s], color="#666666", linestyle=":", linewidth=0.75, zorder=4)
-                max_y_top = max(max_y_top, y_lbl + 0.35 * s)
-                lbl_box = None
+                obs_top.append((pos - 0.10 * s, x_fim + 0.10 * s, y_top, y_tail + 0.05 * s))
+                labels_pendentes.append(("top", x_mid, lbl, y_tail + 0.12 * s, (x_mid, y_tail)))
             else:
                 layer_idx = 0
                 while True:
@@ -513,14 +519,10 @@ def plotar_dcl(ax_dcl, mostrar_reacoes=False):
                         break
                     layer_idx += 1
 
-                h_dist = (0.90 + layer_idx * 0.42) * s
+                h_dist = (0.90 + layer_idx * 0.45) * s
                 y_base_r, y_tail, y_head = y_bot - h_dist, y_bot - h_dist, y_bot
-                y_lbl, tier = bot_placer.place(x_mid, lbl, min_clearance_y=y_tail - 0.12 * s)
-                va_align = "top"
-                if y_lbl < y_tail - 0.18 * s:
-                    ax_dcl.plot([x_mid, x_mid], [y_tail, y_lbl + 0.04 * s], color="#666666", linestyle=":", linewidth=0.75, zorder=4)
-                min_y_bot = min(min_y_bot, y_lbl - 0.35 * s)
-                lbl_box = lbl_bg
+                obs_bot.append((pos - 0.10 * s, x_fim + 0.10 * s, y_tail - 0.05 * s, y_bot))
+                labels_pendentes.append(("bot", x_mid, lbl, y_tail - 0.12 * s, (x_mid, y_tail)))
 
             rect = patches.Rectangle(
                 (pos, y_base_r),
@@ -539,8 +541,6 @@ def plotar_dcl(ax_dcl, mostrar_reacoes=False):
             for xs in np.linspace(pos, x_fim, n_setas):
                 draw_tech_arrow(ax_dcl, (xs, y_tail), (xs, y_head), color="#000000", lw=0.85, scale=8.5)
 
-            ax_dcl.text(x_mid, y_lbl, lbl, ha="center", va=va_align, color="#000000", fontsize=8.8, bbox=lbl_box, zorder=7)
-
         elif c["tipo"] == "Inclinada":
             rad = np.radians(c["param"])
             comp = 1.42 * s
@@ -552,26 +552,16 @@ def plotar_dcl(ax_dcl, mostrar_reacoes=False):
 
             if forca < 0:
                 p_tail, p_head = (x_tail, y_top + dy_mag), (pos, y_top)
-                y_lbl, tier = top_placer.place(x_tail, lbl, min_clearance_y=y_top + dy_mag + 0.08 * s)
-                va_align = "bottom"
-                if y_lbl > y_top + dy_mag + 0.14 * s:
-                    ax_dcl.plot([x_tail, x_tail], [y_top + dy_mag, y_lbl - 0.04 * s], color="#666666", linestyle=":", linewidth=0.75, zorder=4)
-                max_y_top = max(max_y_top, y_lbl + 0.35 * s)
-                lbl_box = None
+                draw_tech_arrow(ax_dcl, p_tail, p_head, color=c_ink, lw=1.35, scale=11.5)
+                obs_top.append((min(pos, x_tail) - 0.12 * s, max(pos, x_tail) + 0.12 * s, y_top, y_top + dy_mag))
+                labels_pendentes.append(("top", x_tail, lbl, y_top + dy_mag + 0.10 * s, (x_tail, y_top + dy_mag)))
             else:
                 p_tail, p_head = (x_tail, y_bot - dy_mag), (pos, y_bot)
-                y_lbl, tier = bot_placer.place(x_tail, lbl, min_clearance_y=y_bot - dy_mag - 0.08 * s)
-                va_align = "top"
-                if y_lbl < y_bot - dy_mag - 0.14 * s:
-                    ax_dcl.plot([x_tail, x_tail], [y_bot - dy_mag, y_lbl + 0.04 * s], color="#666666", linestyle=":", linewidth=0.75, zorder=4)
-                min_y_bot = min(min_y_bot, y_lbl - 0.35 * s)
-                lbl_box = lbl_bg
-
-            draw_tech_arrow(ax_dcl, p_tail, p_head, color=c_ink, lw=1.35, scale=11.5)
-            ax_dcl.text(x_tail, y_lbl, lbl, ha="center", va=va_align, color=c_ink, fontsize=8.8, bbox=lbl_box, zorder=7)
+                draw_tech_arrow(ax_dcl, p_tail, p_head, color=c_ink, lw=1.35, scale=11.5)
+                obs_bot.append((min(pos, x_tail) - 0.12 * s, max(pos, x_tail) + 0.12 * s, y_bot - dy_mag, y_bot))
+                labels_pendentes.append(("bot", x_tail, lbl, y_bot - dy_mag - 0.10 * s, (x_tail, y_bot - dy_mag)))
 
         elif c["tipo"] == "Momento":
-            # Arco semicircular de 210° posicionado logo acima da viga
             r_arc = 0.42 * s
             y_arc_center = y_top + 0.60 * s
             lbl = f"{mag_txt} kNm"
@@ -615,30 +605,60 @@ def plotar_dcl(ax_dcl, mostrar_reacoes=False):
             ax_dcl.add_patch(tri_seta)
 
             y_topo_arco = y_arc_center + r_arc
-            y_lbl, tier = top_placer.place(pos, lbl, min_clearance_y=y_topo_arco + 0.14 * s)
-            if y_lbl > y_topo_arco + 0.22 * s:
-                ax_dcl.plot([pos, pos], [y_topo_arco + 0.04 * s, y_lbl - 0.04 * s], color="#666666", linestyle=":", linewidth=0.75, zorder=4)
-            ax_dcl.text(pos, y_lbl, lbl, ha="center", va="bottom", color="#000000", fontsize=8.8)
-            max_y_top = max(max_y_top, y_lbl + 0.35 * s)
+            obs_top.append((pos - r_arc - 0.14 * s, pos + r_arc + 0.14 * s, y_top, y_topo_arco + 0.06 * s))
+            labels_pendentes.append(("top", pos, lbl, y_topo_arco + 0.14 * s, (pos, y_topo_arco + 0.04 * s)))
 
-    # --- REAÇÕES DE APOIO (Exibidas apenas quando mostrar_reacoes=True; ocultas no Modo Estudo) ---
+    # --- PASSO 2: POSICIONAMENTO LIVRE DE COLISÕES DOS RÓTULOS ---
+    top_placer = LabelPlacer(vao, y_base=y_top + 1.48 * s, direction=1, tier_step=0.46 * s, text_h=0.34 * s)
+    bot_placer = LabelPlacer(vao, y_base=y_bot - 1.48 * s, direction=-1, tier_step=0.46 * s, text_h=0.34 * s)
+
+    max_y_top = y_top + 1.65 * s
+    min_y_bot = min(base_a, base_b) - 0.30 * s
+    bot_label_boxes = []
+
+    for side, x_anchor, lbl, min_clear, (lx, ly) in labels_pendentes:
+        if side == "top":
+            y_lbl, _ = top_placer.place(x_anchor, lbl, min_clearance_y=min_clear, obstacles=obs_top)
+            if y_lbl > ly + 0.14 * s:
+                ax_dcl.plot([lx, x_anchor], [ly, y_lbl - 0.04 * s], color="#666666", linestyle=":", linewidth=0.75, zorder=4)
+            ax_dcl.text(x_anchor, y_lbl, lbl, ha="center", va="bottom", color=c_ink, fontsize=8.8, zorder=7)
+            max_y_top = max(max_y_top, y_lbl + 0.36 * s)
+        else:
+            y_lbl, _ = bot_placer.place(x_anchor, lbl, min_clearance_y=min_clear, obstacles=obs_bot)
+            if y_lbl < ly - 0.14 * s:
+                ax_dcl.plot([lx, x_anchor], [ly, y_lbl + 0.04 * s], color="#666666", linestyle=":", linewidth=0.75, zorder=4)
+            ax_dcl.text(x_anchor, y_lbl, lbl, ha="center", va="top", color=c_ink, fontsize=8.8, bbox=lbl_bg, zorder=7)
+            w_est = max(0.05 * vao, len(lbl) * 0.014 * vao)
+            bot_label_boxes.append((x_anchor - w_est / 2.0, x_anchor + w_est / 2.0, y_lbl - 0.36 * s))
+            min_y_bot = min(min_y_bot, y_lbl - 0.36 * s)
+
+    # --- REAÇÕES DE APOIO (Apenas fora do Modo Estudo) ---
     if mostrar_reacoes:
-        y_reac_ini = min(base_a, base_b) - 1.15 * s
-        y_reac_txt = y_reac_ini - 0.14 * s
+        # Evita que as setas Ra/Rb atravessem rótulos inferiores próximos aos apoios
+        y_inicio_seta_a = base_a - 0.06 * s
+        y_inicio_seta_b = base_b - 0.06 * s
+        for (bx0, bx1, by_low) in bot_label_boxes:
+            if bx0 - 0.35 * s <= pos_a <= bx1 + 0.35 * s:
+                y_inicio_seta_a = min(y_inicio_seta_a, by_low - 0.10 * s)
+            if bx0 - 0.35 * s <= pos_b <= bx1 + 0.35 * s:
+                y_inicio_seta_b = min(y_inicio_seta_b, by_low - 0.10 * s)
+
+        y_reac_ini = min(y_inicio_seta_a, y_inicio_seta_b) - 0.85 * s
+        y_reac_txt = y_reac_ini - 0.12 * s
         min_y_bot = min(min_y_bot, y_reac_txt - 0.42 * s)
 
         if abs(ray) > 1e-3:
             if ray > 0:
-                draw_tech_arrow(ax_dcl, (pos_a, y_reac_ini), (pos_a, base_a - 0.05 * s), color="#000000", lw=1.45, scale=11.5)
+                draw_tech_arrow(ax_dcl, (pos_a, y_reac_ini), (pos_a, y_inicio_seta_a), color="#000000", lw=1.45, scale=11.5)
             else:
-                draw_tech_arrow(ax_dcl, (pos_a, base_a - 0.05 * s), (pos_a, y_reac_ini), color="#000000", lw=1.45, scale=11.5)
+                draw_tech_arrow(ax_dcl, (pos_a, y_inicio_seta_a), (pos_a, y_reac_ini), color="#000000", lw=1.45, scale=11.5)
         ax_dcl.text(pos_a, y_reac_txt, rf"$R_a$ = {abs(ray):.2f} kN", ha="center", va="top", color="#000000", fontweight="bold", fontsize=9.0, bbox=lbl_bg, zorder=7)
 
         if abs(rb) > 1e-3:
             if rb > 0:
-                draw_tech_arrow(ax_dcl, (pos_b, y_reac_ini), (pos_b, base_b - 0.05 * s), color="#000000", lw=1.45, scale=11.5)
+                draw_tech_arrow(ax_dcl, (pos_b, y_reac_ini), (pos_b, y_inicio_seta_b), color="#000000", lw=1.45, scale=11.5)
             else:
-                draw_tech_arrow(ax_dcl, (pos_b, base_b - 0.05 * s), (pos_b, y_reac_ini), color="#000000", lw=1.45, scale=11.5)
+                draw_tech_arrow(ax_dcl, (pos_b, y_inicio_seta_b), (pos_b, y_reac_ini), color="#000000", lw=1.45, scale=11.5)
         ax_dcl.text(pos_b, y_reac_txt, rf"$R_b$ = {abs(rb):.2f} kN", ha="center", va="top", color="#000000", fontweight="bold", fontsize=9.0, bbox=lbl_bg, zorder=7)
 
         y_h = y_bot - 0.38 * s
@@ -656,10 +676,26 @@ def plotar_dcl(ax_dcl, mostrar_reacoes=False):
             ax_dcl.text(pos_b + 1.88 * s, y_h, rf"$F_{{xB}}$ = {abs(fx_b):.2f} kN", ha="left", va="center", color="#000000", fontweight="bold", fontsize=9.0, bbox=lbl_bg, zorder=7)
 
     # --- RÉGUA DE COTAS TÉCNICA E LINHAS PONTILHADAS DE PROJEÇÃO ---
-    y_ruler = min_y_bot - 0.55 * s
+    coords_internas = sorted(px for px in pontos_cota if 0.0 < px < float(vao))
+    n_internas = len(coords_internas)
+    f_ruler = 7.3 if n_internas > 8 else 7.8
+    char_f_ruler = 0.0102 if n_internas > 8 else 0.0115
+
+    # Calcula previamente as camadas de x=... para reservar a altura exata sem colidir com Ra/Rb
+    ruler_placer = LabelPlacer(vao, y_base=0.0, direction=1, tier_step=0.32 * s, char_factor=char_f_ruler, text_h=0.26 * s)
+    ruler_layout = []
+    max_tier_ruler = 0
+    for px in coords_internas:
+        rot = f"x={fmt_num(px)}"
+        offset_y, tier = ruler_placer.place(px, rot)
+        max_tier_ruler = max(max_tier_ruler, tier)
+        ruler_layout.append((px, rot, offset_y))
+
+    altura_camadas_ruler = (0.36 + max_tier_ruler * 0.32) * s if coords_internas else 0.25 * s
+    y_ruler = min_y_bot - 0.38 * s - altura_camadas_ruler
     c_dim = "#222222"
 
-    # Linhas pontilhadas verticais ligando o ponto de aplicação de cada força/apoio até a linha da largura
+    # Linhas pontilhadas verticais ligando o início/fim de cada força e apoio até a linha da largura
     for px in sorted(pontos_cota):
         ax_dcl.plot(
             [px, px],
@@ -677,27 +713,26 @@ def plotar_dcl(ax_dcl, mostrar_reacoes=False):
         arrowprops=dict(arrowstyle="<|-|>", color=c_dim, lw=0.95, mutation_scale=9),
         zorder=4
     )
-    ax_dcl.text(vao / 2.0, y_ruler - 0.18 * s, f"L = {fmt_num(vao)} m", ha="center", va="top", color="#000000", fontweight="bold", fontsize=9.0)
+    ax_dcl.text(vao / 2.0, y_ruler - 0.16 * s, f"L = {fmt_num(vao)} m", ha="center", va="top", color="#000000", fontweight="bold", fontsize=9.0)
 
     ax_dcl.plot([0.0, 0.0], [y_ruler - 0.14 * s, y_ruler + 0.14 * s], color="#333333", linewidth=0.9, zorder=4)
     ax_dcl.plot([float(vao), float(vao)], [y_ruler - 0.14 * s, y_ruler + 0.14 * s], color="#333333", linewidth=0.9, zorder=4)
 
-    coords_internas = sorted(px for px in pontos_cota if 0.0 < px < float(vao))
-    ruler_placer = LabelPlacer(vao, y_base=y_ruler + 0.12 * s, direction=1, tier_step=0.34 * s)
-
-    for px in coords_internas:
+    for px, rot, offset_y in ruler_layout:
         ax_dcl.plot([px, px], [y_ruler - 0.08 * s, y_ruler + 0.09 * s], color=c_dim, linewidth=0.9, zorder=4)
-        rot = f"x={fmt_num(px)}"
-        y_cand, tier = ruler_placer.place(px, rot)
-        if tier <= 1:
-            ax_dcl.text(px, y_cand, rot, ha="center", va="bottom", color="#333333", fontsize=7.8, bbox=lbl_bg, zorder=5)
+        y_txt_x = y_ruler + 0.12 * s + offset_y
+        ax_dcl.text(px, y_txt_x, rot, ha="center", va="bottom", color="#333333", fontsize=f_ruler, bbox=lbl_bg, zorder=5)
 
-    ax_dcl.set_xlim(-0.20 * vao, 1.20 * vao)
-    ax_dcl.set_ylim(y_ruler - 0.65 * s, max_y_top + 0.25 * s)
+    x_pad = 0.25 * vao if mostrar_reacoes else 0.12 * vao
+    y_lim_inf = y_ruler - 0.55 * s
+    y_lim_sup = max_y_top + 0.20 * s
+
+    ax_dcl.set_xlim(-x_pad, float(vao) + x_pad)
+    ax_dcl.set_ylim(y_lim_inf, y_lim_sup)
     ax_dcl.axis("off")
 
-    span_x = 1.40 * vao
-    span_y = (max_y_top + 0.25 * s) - (y_ruler - 0.65 * s)
+    span_x = float(vao) + 2.0 * x_pad
+    span_y = y_lim_sup - y_lim_inf
     return span_y / span_x
 
 
@@ -733,9 +768,9 @@ with col_plot:
     st.subheader("Análise Gráfica Estrutural")
 
     if not st.session_state.mostrar_resultados:
-        fig_prob, ax_prob = plt.subplots(figsize=(10.5, 4.4), dpi=180)
+        fig_prob, ax_prob = plt.subplots(figsize=(10.5, 4.0), dpi=180)
         ratio_dcl = plotar_dcl(ax_prob, mostrar_reacoes=False)
-        fig_prob.set_size_inches(10.5, max(3.6, min(7.5, 10.5 * ratio_dcl + 0.5)))
+        fig_prob.set_size_inches(10.5, max(3.0, min(8.5, 9.2 * ratio_dcl + 0.55)))
         fig_prob.tight_layout()
         st.pyplot(fig_prob)
         plt.close(fig_prob)
@@ -765,19 +800,23 @@ with col_plot:
         else:
             m3.metric("Reação Horizontal B (FxB)", f"{abs(fx_b):.2f} kN", "→ Direita" if fx_b >= 0 else "← Esquerda")
 
+        # Mede a proporção exata do DCL para ajustar a altura do primeiro subplot sem sobras
         fig_tmp, ax_tmp = plt.subplots()
         ratio_dcl = plotar_dcl(ax_tmp, mostrar_reacoes=True)
         plt.close(fig_tmp)
-        h_ratio_dcl = max(1.8, min(3.8, ratio_dcl * 5.2))
+
+        h_dcl_in = max(2.2, min(6.5, 8.3 * ratio_dcl + 0.42))
+        h_n_in, h_v_in, h_m_in = 2.0, 2.0, 2.6
+        fig_total_h = h_dcl_in + h_n_in + h_v_in + h_m_in + 1.25
 
         fig, (ax_dcl, ax_n, ax_v, ax_m) = plt.subplots(
             4, 1,
-            figsize=(10.5, 11.5 + h_ratio_dcl),
+            figsize=(10.5, fig_total_h),
             dpi=180,
-            gridspec_kw={"height_ratios": [h_ratio_dcl, 1.0, 1.0, 1.35]},
+            gridspec_kw={"height_ratios": [h_dcl_in, h_n_in, h_v_in, h_m_in]},
             sharex=True
         )
-        fig.subplots_adjust(hspace=0.26)
+        fig.subplots_adjust(hspace=0.22)
 
         # --- DCL RESOLVIDO (Monocromático técnico) ---
         plotar_dcl(ax_dcl, mostrar_reacoes=True)
