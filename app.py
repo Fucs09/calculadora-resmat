@@ -180,7 +180,7 @@ def gerar_viga_aleatoria(tipos_permitidos, qtd_cargas, permitir_balanco):
 col_input, col_plot = st.columns([1.15, 2.05], gap="large")
 
 with col_input:
-    with st.expander("Gerador de Vigas Aleatórias (Modo Treino)", expanded=True):
+    with st.expander("Gerador de Vigas Aleatórias ", expanded=True):
         tipos_escolhidos = st.multiselect(
             "Tipos de solicitação permitidos:",
             options=["Pontual", "Distribuída", "Inclinada", "Momento"],
